@@ -1,0 +1,18 @@
+{
+  "sourceRepository": "Broskii09/OMJN",
+  "sourceCommit": "112b2c30d3ec224c9a585f558331aa8ab7f3f588",
+  "sourceRun": 48588130079,
+  "sourceArtifact": 16424612507,
+  "sourceManifestSha256": "9c030a73678078a1577a5687d7936daecad63dad96f51b92b77319f98669be96",
+  "sourceRuntimeSha256": "fb741da9f30aae680a91fce1b60bd0506e230a438a56a33a6e5abd643939aeff",
+  "hostedRuntimeSha256": "9a3688b7a943e39eeacf25e3ed3963a95d90be5288f4d37ee9ee2ebaaae25401",
+  "hostedManifestSha256": "4a170bc6a577b96245afbde9edb0ac4bc97fb4cb51f2e0169a978068b0c5add6",
+  "namespace": "openmicandjamnight-test",
+  "purpose": "Public TEST-only acceptance preview; no production application",
+  "adaptations": [
+    "shared.js: dedicated namespace",
+    "soundboard.js: disable legacy preference migration and isolate IndexedDB",
+    "four HTML pages: noindex,nofollow",
+    "regenerated site-version and manifest"
+  ]
+}

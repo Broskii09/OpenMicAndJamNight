@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta name="robots" content="noindex,nofollow">
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width,initial-scale=1"/>
+  <title>OMJN — Viewer</title>
+  <link rel="icon" type="image/png" href="./favicon.png">
+<link rel="shortcut icon" href="./favicon.ico">
+  <link rel="stylesheet" href="./app.css"/>
+</head>
+<body style="margin:0;">
+  <div class="viewerRoot" id="root">
+    <div class="viewerBg" id="bg"></div>
+
+    <!-- Full-screen Ad layer -->
+    <div class="vAdLayer" id="adLayer" aria-hidden="true" style="display:none;">
+      <img id="adImg" alt="" decoding="async" loading="eager" />
+      <video id="adVideo" playsinline muted></video>
+      <div class="vAdFail" id="adFail" style="display:none;">Ad failed to load</div>
+    </div>
+
+    <!-- Sponsor bug overlay (absolute; does not affect layout) -->
+    <div class="vSponsorLayer" id="sponsorLayer" aria-hidden="true" style="display:none;">
+      <div class="vSponsorBug posTR" id="sponsorBug">
+        <img id="sponsorImg" alt="" decoding="async" loading="eager" />
+      </div>
+    </div>
+
+    <!-- Crowd Prompts full-screen overlay (text-only interstitial) -->
+    <div class="vCrowdLayer" id="crowdLayer" aria-hidden="true">
+      <div class="vCrowdPanel">
+        <div class="vCrowdTitle" id="crowdTitle">CROWD PROMPT</div>
+        <div class="vCrowdLines" id="crowdLines"></div>
+        <div class="vCrowdFooter" id="crowdFooter"></div>
+      </div>
+    </div>
+
+    <!-- LIVE/SPLASH main layer -->
+    <div class="viewerOverlay" id="overlay">
+      <div class="viewerFrame" id="viewerFrame">
+        <!-- LEFT: Main hero card -->
+        <div class="vCard" id="vMainCard">
+          <div class="small" id="nowLabel">NOW PERFORMING</div>
+          <h1 class="vNowName" id="nowName">—</h1>
+          <div class="vHBInstruments" id="hbInstruments" style="display:none;">—</div>
+
+          <div class="vTimer mono" id="timer">0:00</div>
+
+          <div class="vProgress" id="vProgress" hidden aria-hidden="true">
+            <div class="vProgressFill" id="vProgressFill"></div>
+          </div>
+
+          <div class="vStateRow">
+            <span class="vChip" id="chipType">Standard</span>
+            <span class="vChip warn" id="chipState" style="display:none;">PAUSED</span>
+            <span class="vChip" id="chipOver" style="display:none;">Overtime +0:00</span>
+            <span class="vChip warn" id="chipWarn" style="display:none;">Wrap it up</span>
+            <span class="vChip final" id="chipFinal" style="display:none;">Final 30 sec</span>
+          </div>
+
+          <!-- Next/On Deck (LIVE only) -->
+          <div class="vNextDeckRow" id="liveNextDeck">
+            <div class="vNextDeckCell">
+              <div class="small">Next Up</div>
+              <div class="vNextDeckName" id="liveNextUp">—</div>
+            </div>
+            <div class="vNextDeckCell right">
+              <div class="small">On Deck</div>
+              <div class="vNextDeckName" id="liveOnDeck">—</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- RIGHT: Media / QR / socials (independent card stack) -->
+        <div class="vMediaPane" id="vMediaPane">
+          <div class="vMedia" id="vMedia">
+            <div class="vMediaBox" id="mediaBox">
+              <div class="small" id="mediaEmpty">No image / QR for this performer</div>
+              <img id="mediaImg" alt="" style="display:none;" decoding="async" loading="eager"/>
+            </div>
+            <div class="vCard vDonationCard" id="donationCard">
+              <div class="small">Website / Socials</div>
+              <div class="vDonationText" id="donationText">—</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- LIVE-only mic visualizer (mirrored vertical bars) -->
+      <div class="vVizWrap" id="vVizWrap" style="display:none;">
+        <canvas id="vViz" aria-label="Audio visualizer"></canvas>
+        <div class="vVizHint" id="vVizHint" style="display:none;">Click to enable visualizer</div>
+      </div>
+    </div>
+
+    <!-- Setup-only button (shown on SPLASH when visualizer is enabled but mic isn't granted yet) -->
+    <button class="btn small vMicEnable" id="btnVizMic" type="button" style="display:none;">Enable Mic Visualizer</button>
+    <!-- Splash overlay -->
+    <div class="vSplashInfo" id="splashInfo">
+      <div class="vSplashLayout" id="splashLayout">
+        <div class="vSplashLeft" id="splashLeft">
+          <div class="vCard vSplashLeftCard">
+            <img id="splashLeftImg" alt="" decoding="async" loading="eager" src="./assets/splash_left.png" />
+          </div>
+        </div>
+
+        <div class="vSplashRight" id="splashRight">
+          <div class="vCard vSplashCard">
+            <h3>Up Next</h3>
+            <p class="who" id="sNext">TBD</p>
+            <div class="sub" id="sNextSub">Sign ups open</div>
+          </div>
+          <div class="vCard vSplashCard">
+            <h3>On Deck</h3>
+            <p class="who" id="sDeck">TBD</p>
+            <div class="sub" id="sDeckSub">Get ready</div>
+          </div>
+          <div class="vCard vSplashCard">
+            <h3>In The Hole</h3>
+            <p class="who" id="sHole">TBD</p>
+            <div class="sub" id="sHoleSub">You’re up soon</div>
+          </div>
+        </div>
+
+        <!-- House Band row (full-width, below left+right) -->
+        <div class="vCard vBandCard vSplashHB" id="splashHBCard">
+          <h3>House Band</h3>
+          <div class="vBandLine" id="hbLineup"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- House Band footer during LIVE (single-line bar) --><!-- House Band footer during LIVE (single-line bar) -->
+    <div class="vLiveFooterBar" id="liveFooterBar" style="display:none;">
+      <span class="vFooterBand">
+        <span class="vFooterBandTitle">House Band</span>
+        <span class="vFooterBandLine" id="hbLiveLineup"></span>
+      </span>
+    </div>
+  </div>
+
+  <script src="./shared.js"></script>
+  <script src="./viewer.js"></script>
+</body>
+</html>
