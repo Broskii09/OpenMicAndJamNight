@@ -469,6 +469,7 @@ setBgColor: document.getElementById("setBgColor"),
   let undoStack = [];
   let redoStack = [];
   let isApplyingHistory = false;
+  let historyRestorePending = null;
 
   let historyStatus = "idle";
   let unpairedHistoryRaw = null;
@@ -501,8 +502,12 @@ setBgColor: document.getElementById("setBgColor"),
           [...obj.undo,...obj.redo].some(value => typeof value !== "string")){
         throw new Error("Invalid history record.");
       }
-      undoStack = obj.undo.slice(-HISTORY_LIMIT);
-      redoStack = obj.redo.slice(-HISTORY_LIMIT);
+      // Validate bounded entries before exposing either stack; do not silently
+      // drop corrupt entries or manufacture a new undo/redo ordering.
+      const undo = obj.undo.slice(-HISTORY_LIMIT), redo = obj.redo.slice(-HISTORY_LIMIT);
+      for(const entry of [...undo,...redo]) OMJN.prepareImportedState(JSON.parse(entry));
+      undoStack = undo;
+      redoStack = redo;
       historyStatus = "ok";
     }catch(error){
       unpairedHistoryRaw = raw;
@@ -542,10 +547,175 @@ setBgColor: document.getElementById("setBgColor"),
     if(undoStack.length > HISTORY_LIMIT) undoStack = undoStack.slice(-HISTORY_LIMIT);
     redoStack = [];
   }
-  function applyHistory(nextJson, direction){
-    if(!OMJN.hasOperatorOwnership()) return false;
+  // Active references are distinct from metadata in assetsIndex. The latter
+  // is also retained when inspecting recovery and history snapshots.
+  function activeAssetIds(snapshot){
+    return new Set(OMJN.mediaReferences(snapshot).map(ref=>ref.id));
+  }
+
+  // Conservative exact-value/key traversal, including unknown legacy fields.
+  // Invalid/unreadable saved data blocks destructive cleanup rather than
+  // guessing whether it references a blob.
+  function collectSnapshotReferences(snapshot, refs){
+    if(!snapshot || typeof snapshot !== "object" || Array.isArray(snapshot)) throw new Error("Invalid asset reference snapshot.");
+    const work = [snapshot];
+    while(work.length){
+      const value = work.pop();
+      if(typeof value === "string") refs.add(value);
+      else if(value && typeof value === "object"){
+        for(const [key, child] of Object.entries(value)){
+          refs.add(key);
+          work.push(child);
+        }
+      }
+    }
+  }
+  function collectHistoryReferences(raw, refs){
+    const record = JSON.parse(raw);
+    if(!record || !Array.isArray(record.undo) || !Array.isArray(record.redo)) throw new Error("Invalid history reference record.");
+    for(const entry of [...record.undo,...record.redo]){
+      if(typeof entry !== "string") throw new Error("Invalid history reference entry.");
+      collectSnapshotReferences(JSON.parse(entry),refs);
+    }
+  }
+  function collectAssetReferenceRoots(){
+    if(historyReadFailed) throw new Error("Saved history unreadable.");
+    const refs = new Set();
+    collectSnapshotReferences(state,refs);
+    for(const entry of [...undoStack,...redoStack]) collectSnapshotReferences(JSON.parse(entry),refs);
+    for(const suffix of ["showState.v1","showState.lastGood.v1","showState.invalid.v1"]){
+      const raw = localStorage.getItem(OMJN.scopedKey(suffix));
+      if(raw !== null) collectSnapshotReferences(JSON.parse(raw),refs);
+    }
+    for(const key of [HISTORY_KEY,HISTORY_UNPAIRED_KEY]){
+      const raw = localStorage.getItem(key);
+      if(raw !== null) collectHistoryReferences(raw,refs);
+    }
+    if(unpairedHistoryRaw !== null) collectHistoryReferences(unpairedHistoryRaw,refs);
+    return refs;
+  }
+  function canDeleteUnreferencedAsset(id){
+    try{
+      return OMJN.hasOperatorOwnership() && !collectAssetReferenceRoots().has(id);
+    }catch(error){
+      console.warn("Media retained because reference safety could not be established:",error);
+      return false;
+    }
+  }
+  // This inventory is deliberately read-only. Candidates are observations,
+  // not permission to delete, and can include in-flight staged uploads.
+  async function scanAssetInventory(){
+    const output = document.getElementById("assetInventoryStatus");
+    const button = document.getElementById("btnScanAssetInventory");
+    if(!output || !button || !OMJN.hasOperatorOwnership()) return;
+    const session = OMJN.getOperatorSession(), revision = OMJN.getCommittedRevision();
+    button.disabled = true;
+    output.textContent = "Scanning local media inventory…";
+    try{
+      const keys = await OMJN.listAssetKeys();
+      if(!OMJN.isOperatorSession(session) || OMJN.getCommittedRevision() !== revision){
+        output.textContent = "Show or Operator changed during scan. Scan again.";
+        return;
+      }
+      const ids = new Set(keys.filter(key => typeof key === "string"));
+      const active = activeAssetIds(state);
+      const missing = [...active].filter(id => !ids.has(id));
+      const lines = ["Stored media keys: " + keys.length, "Active media references: " + active.size,
+        "Missing active media: " + missing.length];
+      if(missing.length) lines.push("Missing IDs: " + missing.slice(0,20).join(", ") + (missing.length > 20 ? " …" : ""));
+      try{
+        if(keys.length !== ids.size) throw new Error("Unexpected asset key type.");
+        const refs = collectAssetReferenceRoots();
+        const retained = [...ids].filter(id => !active.has(id) && refs.has(id));
+        const candidates = [...ids].filter(id => !refs.has(id));
+        lines.push("Retained by history, recovery or metadata: " + retained.length,
+          "Unreferenced candidates: " + candidates.length);
+        if(candidates.length) lines.push("Candidate IDs: " + candidates.slice(0,20).join(", ") + (candidates.length > 20 ? " …" : ""));
+      }catch(error){
+        lines.push("Reference inventory incomplete — unreferenced candidates unknown. No deletion is safe.");
+      }
+      lines.push("Read-only snapshot; no media deleted. Candidates may include pending uploads.");
+      output.textContent = lines.join("\n");
+    }catch(error){
+      output.textContent = "Asset inventory unavailable: " + (error?.message || String(error));
+    }finally{
+      button.disabled = false;
+    }
+  }
+  async function scanStorageCapacity(){
+    const button=document.getElementById("btnScanStorageCapacity"),output=document.getElementById("storageCapacityStatus");
+    if(!button||!output||!OMJN.hasOperatorOwnership())return;
+    const session=OMJN.getOperatorSession(),revision=OMJN.getCommittedRevision();
+    const mib=bytes=>(bytes/1048576).toFixed(2)+" MiB";
+    button.disabled=true;output.textContent="Checking browser storage capacity…";
+    try{
+      const s=await OMJN.getStorageCapacity();
+      if(!OMJN.isOperatorSession(session)||OMJN.getCommittedRevision()!==revision){output.textContent="Show or Operator changed during scan. Scan again.";return;}
+      const lines=[];
+      if(s.origin){
+        lines.push("Browser origin estimate: "+mib(s.origin.usage)+" used / "+mib(s.origin.quota)+" quota",
+          "Estimated origin headroom: "+mib(s.origin.available));
+        if(s.origin.usage/s.origin.quota>=0.8)lines.push("Warning: estimated origin usage is at least 80% of quota.");
+      }else lines.push("Browser origin estimate unavailable.");
+      lines.push("Persistent storage: "+(s.persistent===null?"unknown":s.persistent?"granted":"not granted"));
+      if(s.local){
+        lines.push("OMJN scoped localStorage: "+s.local.keys+" keys, "+s.local.codeUnits+" UTF-16 code units (approx. "+mib(s.local.codeUnits*2)+")",
+          "Primary show: "+s.local.primary+" code units; undo/redo: "+s.local.history+" code units");
+        if(s.local.primary>256*1024)lines.push("Warning: primary exceeds the automatic recovery mirror limit.");
+      }else lines.push("OMJN scoped localStorage size unavailable.");
+      if(s.media){
+        lines.push("OMJN local media: "+(s.media.truncated?"at least ":"")+s.media.count+" records, "+mib(s.media.bytes)+" known payload bytes");
+        if(s.media.unknown||s.media.truncated)lines.push("Media size inventory incomplete; unknown records: "+s.media.unknown+".");
+      }else lines.push("OMJN media size unavailable.");
+      lines.push("Estimates are advisory, shared by the origin, and exclude localStorage quota guarantees. No storage changed or deleted.");
+      output.textContent=lines.join("\n");
+    }catch(error){output.textContent="Capacity scan unavailable: "+(error?.message||String(error));}
+    finally{button.disabled=false;}
+  }
+
+  function exportHistoryRecovery(){
+    if(!OMJN.hasOperatorOwnership()) return;
+    try{
+      const records = {};
+      for(const [label,key] of [["history",HISTORY_KEY],["marker",HISTORY_COMMIT_KEY],["quarantine",HISTORY_UNPAIRED_KEY]]){
+        records[label] = localStorage.getItem(key);
+      }
+      records.pendingUnpaired = unpairedHistoryRaw;
+      const blob = new Blob([JSON.stringify({version:1,scope:OMJN.appScope,exportedAt:new Date().toISOString(),records},null,2)],{type:"application/json"});
+      const url = URL.createObjectURL(blob), a = document.createElement("a");
+      a.href=url; a.download="omjn-history-recovery.json"; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(()=>URL.revokeObjectURL(url),1000);
+    }catch(error){ alert("History recovery export failed: " + (error?.message || String(error))); }
+  }
+  function deleteUnreferencedAsset(id, session = OMJN.getOperatorSession()){
+    return OMJN.deleteAsset(id,session,canDeleteUnreferencedAsset);
+  }
+  function detachAssetIfUnused(snapshot,id,afterCommit){
+    if(activeAssetIds(snapshot).has(id)) return;
+    delete snapshot.assetsIndex[id];
+    afterCommit(() => deleteUnreferencedAsset(id).catch(error => console.warn("Media cleanup failed:",error)));
+  }
+
+  async function applyHistory(nextJson, direction){
+    if(!OMJN.hasOperatorOwnership() || historyRestorePending) return false;
+    const session = OMJN.getOperatorSession();
+    const revision = OMJN.getCommittedRevision();
+    const restore = {session,revision};
+    historyRestorePending = restore;
     try{
       const next = OMJN.prepareImportedState(JSON.parse(nextJson));
+      const currentAssets = activeAssetIds(state);
+      // Existing missing media must not prevent unrelated history actions.
+      // Newly reintroduced references, however, must resolve to a local blob.
+      for(const id of activeAssetIds(next)){
+        if(!currentAssets.has(id) && !(await OMJN.getAsset(id))){
+          throw new Error("History media is missing: " + id);
+        }
+      }
+      const stack = direction === "undo" ? undoStack : redoStack;
+      if(historyRestorePending !== restore || !OMJN.isOperatorSession(session) || OMJN.getCommittedRevision() !== revision || stack[stack.length-1] !== nextJson){
+        return false; // A later edit or ownership change invalidates this restore.
+      }
       const previousJson = JSON.stringify(state);
       isApplyingHistory = true;
       return setState(next, { afterCommit:() => {
@@ -557,11 +727,16 @@ setBgColor: document.getElementById("setBgColor"),
       }});
     }catch(error){
       console.warn("History entry could not be restored:", error);
-      historyStatus = "invalid-entry";
-      renderStatusBanner();
+      if(historyRestorePending === restore && OMJN.isOperatorSession(session) && OMJN.getCommittedRevision() === revision){
+        historyStatus = String(error?.message || "").startsWith("History media is missing:") ? "missing-media" : "invalid-entry";
+        renderStatusBanner();
+      }
       return false;
     }finally{
-      isApplyingHistory = false;
+      if(historyRestorePending === restore){
+        isApplyingHistory = false;
+        historyRestorePending = null;
+      }
     }
   }
   function undo(){
@@ -2097,11 +2272,9 @@ setBgColor: document.getElementById("setBgColor"),
   }
   function discardUncommittedAssets(operation){
     if(!operation || !OMJN.isOperatorSession(operation.session)) return;
-    // IDs are unique for staged uploads. Conservatively retain anything
-    // referenced by the current local or observed persisted snapshot.
-    const refs = JSON.stringify(state) + JSON.stringify(OMJN.loadState());
+    // A failed staged upload may be deleted only if no saved or historical snapshot references it.
     for(const id of operation.assets){
-      if(!refs.includes(id)) OMJN.deleteAsset(id, operation.session).catch(()=>{});
+      deleteUnreferencedAsset(id,operation.session).catch(error => console.warn("Staged media cleanup failed:",error));
     }
   }
 
@@ -3780,13 +3953,10 @@ function escapeHtml(s){
         const saved = updateState((s, afterCommit) => {
           ensureSponsorBugDefaults(s);
           const sb = s.viewerPrefs.sponsorBug;
-          if(sb.uploadAssetId && sb.uploadAssetId !== assetId){
-            const old = sb.uploadAssetId;
-            delete s.assetsIndex[old];
-            afterCommit(() => OMJN.deleteAsset(old).catch(() => {}));
-          }
+          const old = sb.uploadAssetId;
           s.assetsIndex[assetId] = meta;
           sb.uploadAssetId = assetId;
+          if(old && old !== assetId) detachAssetIfUnused(s,old,afterCommit);
           sb.sourceType = "upload";
           sb.enabled = true;
         }, { recordHistory:false });
@@ -3838,8 +4008,7 @@ function escapeHtml(s){
           if(sb.uploadAssetId){
             const old = sb.uploadAssetId;
             sb.uploadAssetId = null;
-            delete s.assetsIndex[old];
-            afterCommit(() => OMJN.deleteAsset(old).catch(() => {}));
+            detachAssetIfUnused(s,old,afterCommit);
           }
         }, { recordHistory:false });
         updateSponsorPreviewAndStatus().catch(() => {});
@@ -3969,6 +4138,16 @@ function escapeHtml(s){
         }, { recordHistory:false });
       });
     }
+
+    document.getElementById("btnScanAssetInventory")?.addEventListener("click",()=>{ void scanAssetInventory(); });
+    document.getElementById("btnScanStorageCapacity")?.addEventListener("click",()=>{void scanStorageCapacity();});
+    document.getElementById("btnExportHistoryRecovery")?.addEventListener("click",exportHistoryRecovery);
+    document.getElementById("btnExportShowArchive")?.addEventListener("click",()=>{void exportShowArchiveFile();});
+    document.getElementById("btnImportShowArchive")?.addEventListener("click",()=>document.getElementById("showArchiveFile")?.click());
+    document.getElementById("showArchiveFile")?.addEventListener("change",event=>{
+      const file=event.target.files?.[0];event.target.value="";
+      if(file)void importShowArchiveFile(file);
+    });
 
     // Settings tabs (Viewer / Timer / Visualizer / Crowd / Advanced)
     if(els.settingsModal && !els.settingsModal.dataset.tabsBound){
@@ -5716,13 +5895,7 @@ function getDragAfterElement(container, y){
             prefs.retiredPaperSlots = Array.from(new Set([...(prefs.retiredPaperSlots || []), n])).sort((a,b) => a-b);
           }
         }
-        if(assetId){
-          const stillUsed = s.queue.some(x => x?.media?.imageAssetId === assetId);
-          if(!stillUsed){
-            delete s.assetsIndex[assetId];
-            afterCommit(() => OMJN.deleteAsset(assetId).catch(()=>{}));
-          }
-        }
+        if(assetId) detachAssetIfUnused(s,assetId,afterCommit);
         return;
       }
 
@@ -6103,6 +6276,7 @@ function renderKPIs(nowMs = Date.now()){
     if(historyStatus === "failed") els.statusBanner.appendChild(mk("Undo history not saved — may be unavailable after reload", "warn"));
     if(historyStatus === "unpaired") els.statusBanner.appendChild(mk("Saved undo history does not match this show — not restored", "warn"));
     if(historyStatus === "invalid-entry") els.statusBanner.appendChild(mk("Invalid undo history entry — show unchanged", "warn"));
+    if(historyStatus === "missing-media") els.statusBanner.appendChild(mk("Undo/redo media missing — show and history unchanged", "warn"));
     if(persistence.load === "recovered") els.statusBanner.appendChild(mk("Recovered saved backup — verify queue and timer", "warn"));
     if(persistence.load === "invalid") els.statusBanner.appendChild(mk(persistence.invalidPreserved ? "Saved state invalid — original preserved; reset or import to continue" : "Saved state unavailable — check before continuing", "bad"));
     if(persistence.load === "replaced") els.statusBanner.appendChild(mk("Invalid saved state replaced — original preserved", "warn"));
@@ -8017,7 +8191,7 @@ function start(){
 
   function resetShow(){
     if(!OMJN.hasOperatorOwnership()) return;
-    const ok = confirm("Start a new show? This clears the queue (images stay in local storage unless you clear browser data).");
+    const ok = confirm("Start a new show? This clears the queue and undo/redo history after a successful save. Images stay in browser storage. Export the current show first if needed.");
     if(!ok) return;
     const fresh = OMJN.defaultState();
     // Preserve user configuration, but CLEAR both queues (performers + house band)
@@ -8034,7 +8208,17 @@ function start(){
     }
     // preserve show title
     fresh.showTitle = state.showTitle || fresh.showTitle;
-    setState(fresh, {replaceInvalid:true, afterCommit:()=>{selectedId = null; closeInlineEdit();}});
+    // Configuration includes the sponsor reference: preserve its metadata
+    // while leaving all existing image blobs untouched.
+    for(const id of activeAssetIds(fresh)){
+      if(Object.prototype.hasOwnProperty.call(state.assetsIndex || {},id)) fresh.assetsIndex[id] = cloneState(state.assetsIndex[id]);
+    }
+    setState(fresh, {replaceInvalid:true, afterCommit:()=>{
+      undoStack = []; redoStack = [];
+      historyRestorePending = null;
+      hideQueueUndoNotice();
+      selectedId = null; closeInlineEdit();
+    }});
   }
 
   async function handleImageUpload(file, slotIdOverride){
@@ -8073,9 +8257,7 @@ function start(){
       const assetId = slot.media.imageAssetId;
       slot.media.imageAssetId = null;
 
-      delete s.assetsIndex[assetId];
-      // async delete in background (best-effort)
-      afterCommit(() => OMJN.deleteAsset(assetId).catch(()=>{}));
+      detachAssetIfUnused(s,assetId,afterCommit);
     });
   }
 
@@ -8115,6 +8297,8 @@ function start(){
     state = parsed;
     undoStack = [];
     redoStack = [];
+    historyRestorePending = null;
+    hideQueueUndoNotice();
     saveHistory();
     selectedId = null;
     OMJN.applyThemeToDocument(document, state);
@@ -8123,6 +8307,85 @@ function start(){
 
   function exportJSON(){
     exportShowState();
+  }
+
+
+  // Portable archives are separate from legacy JSON import/export.
+  let archiveBusy=false;
+  function setArchiveStatus(message){
+    const node=document.getElementById("showArchiveStatus");if(node)node.textContent=message;
+  }
+  function setArchiveBusy(busy){
+    archiveBusy=busy;
+    for(const id of ["btnExportShowArchive","btnImportShowArchive","showArchiveFile"]){
+      const el=document.getElementById(id);if(el)el.disabled=busy;
+    }
+  }
+  async function exportShowArchiveFile(){
+    if(archiveBusy||!OMJN.hasOperatorOwnership())return;
+    setArchiveBusy(true);
+    try{
+      const operation=beginOperatorOperation(),check=()=>assertOperatorOperation(operation);
+      setArchiveStatus("Preparing archive and verifying local media…");
+      const snapshot=OMJN.freezeArchiveShow(state);
+      const blob=await OMJN.showArchiveCodec.encode(snapshot,id=>OMJN.getAsset(id),check);check();
+      const url=URL.createObjectURL(blob),a=document.createElement("a");
+      a.href=url;a.download="omjn-show-"+new Date().toISOString().replace(/[:.]/g,"-")+".omjnshow";
+      document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+      setArchiveStatus("Archive exported — save the file outside this browser.");
+    }catch(error){setArchiveStatus("Archive export failed: "+(error?.message||String(error)));}
+    finally{setArchiveBusy(false);}
+  }
+  async function importShowArchiveFile(file){
+    if(archiveBusy||!OMJN.hasOperatorOwnership())return;
+    const assertInactive=()=>{
+      if(state.phase!=="SPLASH"||state.currentSlotId!=null||state.timer?.running)throw Error("End the current performance or ad before restoring an archive.");
+    };
+    setArchiveBusy(true);
+    let committed=false,postCommitError=false;
+    try{
+      assertInactive();
+      const operation=beginOperatorOperation(),check=()=>{assertOperatorOperation(operation);assertInactive();};
+      setArchiveStatus("Validating archive and SHA-256 media hashes…");
+      const result=await OMJN.restoreShowArchive({
+        codec:OMJN.showArchiveCodec,file,assertCurrent:check,
+        approve:({state:next,assetCount,createdAt})=>{
+          OMJN.prepareSafeArchiveRestore(next);
+          return confirm("Restore portable show archive?\n\nShow: "+String(next.showTitle||"Untitled")+"\nCreated: "+createdAt+"\nLocal media: "+assetCount+"\n\nThis replaces the current show and clears undo/redo after a successful save. Existing media is retained. Running performers restore paused; active ads are returned to the queue. External URLs and Soundboard media are not included. Export a backup of this show first if needed.");
+        },
+        newId:()=>"archive_"+crypto.randomUUID(),
+        prepareForRestore:next=>{
+          OMJN.ensureHouseBandQueues(next);normalizeQueueSpecialSlots(next);
+          return OMJN.prepareSafeArchiveRestore(next);
+        },
+        stageBatch:async(entries)=>{
+          check();setArchiveStatus("Staging validated media in browser storage…");
+          await OMJN.stageArchiveAssets(entries,operation.session,operation.revision);
+        },
+        commit:next=>{
+          check();setArchiveStatus("Saving replacement show…");
+          if(!OMJN.publish(next,{replaceInvalid:true}))return false;
+          committed=true;
+          // Primary commit succeeded; never report false or delete staged
+          // assets if history persistence or subsequent rendering fails.
+          state=next;undoStack=[];redoStack=[];historyRestorePending=null;isApplyingHistory=false;selectedId=null;
+          try{
+            hideQueueUndoNotice();closeInlineEdit();saveHistory();
+            OMJN.applyThemeToDocument(document,state);render({skipNightReset:true});
+          }catch(error){postCommitError=true;console.error("Archive committed; UI refresh failed:",error);}
+          return true;
+        },
+        cleanup:async ids=>{
+          for(const id of ids){check();await deleteUnreferencedAsset(id,operation.session);}
+        }
+      });
+      if(result.status==="canceled")setArchiveStatus("Archive restoration canceled. Existing show unchanged.");
+      else setArchiveStatus("Archive restored — "+result.assetCount+" local media asset(s)."+(postCommitError?" Reload before continuing; UI refresh failed.":historyStatus==="failed"?" History reset could not be persisted; see status warning.":""));
+    }catch(error){
+      if(committed)setArchiveStatus("Archive committed; reload to confirm the restored show.");
+      else setArchiveStatus("Archive restore failed: "+(error?.message||String(error)));
+      renderStatusBanner();
+    }finally{setArchiveBusy(false);}
   }
 
   function importJSON(file){
@@ -8610,27 +8873,34 @@ els.showTitle.addEventListener("input", () => {
       return;
     }
     if(cmd === "OPERATOR_END_TO_SPLASH"){
+      if(state.phase === "SPLASH" && !state.currentSlotId) return;
       endToSplash();
       return;
     }
     if(cmd === "OPERATOR_PAUSE"){
+      if(!state.timer.running) return;
       pause();
       return;
     }
     if(cmd === "OPERATOR_RESUME"){
+      if(state.timer.running || !state.currentSlotId) return;
       resume();
       return;
     }
     if(cmd === "OPERATOR_TOGGLE_PAUSE"){
+      if(!state.currentSlotId || (state.phase !== "PAUSED" && !state.timer.running)) return;
       togglePauseResume();
       return;
     }
     if(cmd === "OPERATOR_ADD_SECONDS"){
       const deltaSec = Number(payload?.deltaSec);
-      if(Number.isFinite(deltaSec) && deltaSec !== 0) addSeconds(deltaSec);
+      const cur = state.queue.find(x=>x.id===state.currentSlotId);
+      if(cur && !isUntimedTimerSlot(cur) && Number.isFinite(deltaSec) && deltaSec !== 0) addSeconds(deltaSec);
       return;
     }
     if(cmd === "OPERATOR_RESET_TIMER"){
+      const cur = state.queue.find(x=>x.id===state.currentSlotId);
+      if(!cur || isUntimedTimerSlot(cur)) return;
       resetTimer();
     }
   }
@@ -8638,11 +8908,9 @@ els.showTitle.addEventListener("input", () => {
   // Commands from other tabs (Viewer/Soundboard -> Operator).
   if(typeof OMJN.subscribeCommand === "function"){
     OMJN.subscribeCommand((msg) => {
-      try{
-        if(!msg || msg.type !== "CMD") return;
-        const cmd = String(msg.cmd || "");
-        runOperatorCommand(cmd, msg.payload || {});
-      }catch(_){ }
+      if(!msg || msg.type !== "CMD") return;
+      const cmd = String(msg.cmd || "");
+      return runOperatorCommand(cmd, msg.payload || {});
     });
   }
 
@@ -8666,6 +8934,8 @@ els.showTitle.addEventListener("input", () => {
       hideQueueUndoNotice();
       selectedId = null;
       state = OMJN.loadState({freshOwner:true});
+      historyRestorePending = null;
+      isApplyingHistory = false;
       undoStack = [];
       redoStack = [];
       loadHistory();

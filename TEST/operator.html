@@ -26,7 +26,7 @@
                         <a class="btn small" href="./viewer.html" target="_blank" rel="noopener">Open Viewer</a>
                         <a class="btn small" href="./soundboard.html" target="_blank" rel="noopener">Soundboard</a>
                         <button class="btn small" id="btnExport" title="Export the current show state as JSON">Export Show</button>
-                        <label class="btn small fileButton" for="importFile" title="Import a JSON show state into the current show">Import Show</label>
+                        <label class="btn small fileButton" for="importFile" title="Import a JSON show state; clears undo/redo after successful save (image bytes not included)">Import Show</label>
                         <input id="importFile" type="file" accept="application/json" hidden />
                         <button class="btn small danger" id="btnReset">New Show</button>
                         <button class="btn small" id="btnSettings">Settings</button>
@@ -918,6 +918,27 @@
                       Waiting for the shared site-version check.
                     </div>
 
+                    <hr class="sep" />
+
+                    <h3 class="subhead">Local Media &amp; History Diagnostics</h3>
+                    <div class="small" style="margin-bottom:10px;">Read-only inventory of local image and video storage and recovery references. New Show and successful Import Show start a new undo/redo history; image blobs are retained. JSON show exports do not include image bytes.</div>
+                    <div class="row wrap" style="gap:8px;">
+                        <button class="btn small" id="btnScanAssetInventory" type="button">Scan Local Media</button>
+                        <button class="btn small" id="btnScanStorageCapacity" type="button">Check Storage Capacity</button>
+                        <button class="btn small" id="btnExportHistoryRecovery" type="button">Export History Recovery Data</button>
+                    </div>
+                    <pre class="small" id="assetInventoryStatus" role="status" aria-live="polite" style="white-space:pre-wrap; overflow-wrap:anywhere; max-height:180px; overflow:auto;">No scan performed.</pre>
+                    <pre class="small" id="storageCapacityStatus" role="status" aria-live="polite" style="white-space:pre-wrap; overflow-wrap:anywhere; max-height:180px; overflow:auto;">No capacity check performed.</pre>
+                    <hr class="sep" />
+
+                    <h3 class="subhead">Portable Show Archive</h3>
+                    <div class="small" style="margin-bottom:10px;">Save the current show, settings and referenced local images and video ads in one verified .omjnshow file. Running performers restore paused; active ads return to the queue. Restore only when the current show is off air. External URLs, Soundboard media and undo history are not included.</div>
+                    <div class="row wrap" style="gap:8px;">
+                        <button class="btn small" id="btnExportShowArchive" type="button">Export Portable Show</button>
+                        <button class="btn small" id="btnImportShowArchive" type="button">Restore Portable Show</button>
+                        <input id="showArchiveFile" type="file" accept=".omjnshow,application/octet-stream" hidden />
+                    </div>
+                    <div class="small" id="showArchiveStatus" role="status" aria-live="polite" style="margin-top:8px;overflow-wrap:anywhere;">No archive operation performed.</div>
                     <hr class="sep" />
 
                     <h3 class="subhead">Backup</h3>

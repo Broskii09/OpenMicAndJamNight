@@ -697,7 +697,7 @@ function setStatus(msg, isErr=false){
   els.stopAll.addEventListener("click", () => stopAll(stopFadeMs));
 
   // ---- IndexedDB cache ----
-  const DB_NAME = `omjn_${SB_UI_SCOPE}_soundboard`;
+  const DB_NAME = "omjn_" + OMJN.appScope + "_soundboard";
   const STORE = "files";
   function openDB(){
     return new Promise((resolve, reject) => {
@@ -1934,12 +1934,42 @@ els.refresh.addEventListener("click", refreshFromDrive);
     return confirm(`End performance and return to Splash? (Current: "${soundboardSlotLabel(current)}")`);
   }
 
+  let latestOperatorRequest = 0;
+  function showOperatorCommandStatus(message, isErr=false){
+    let el = document.getElementById("sbOperatorCommandStatus");
+    if(!el){
+      el = document.createElement("div");
+      el.id = "sbOperatorCommandStatus";
+      el.className = "small";
+      el.setAttribute("role","status");
+      el.setAttribute("aria-live","polite");
+      el.style.marginTop = "6px";
+      const anchor = els.status || document.getElementById("sbShowStatus");
+      if(anchor) anchor.insertAdjacentElement("afterend",el);
+      else document.body.appendChild(el);
+    }
+    el.textContent = message;
+    el.style.color = isErr ? "var(--danger,#ff6b6b)" : "";
+  }
   function sendOperatorCommand(cmd, payload = null){
+    const request = ++latestOperatorRequest;
     if(typeof OMJN === "undefined" || typeof OMJN.sendCommand !== "function"){
-      setStatus("Operator command channel unavailable.", true);
+      showOperatorCommandStatus("Operator command channel unavailable.", true);
       return;
     }
-    OMJN.sendCommand(cmd, payload);
+    showOperatorCommandStatus("Operator command pending…");
+    Promise.resolve(OMJN.sendCommand(cmd, payload)).then(result=>{
+      if(request !== latestOperatorRequest) return;
+      if(result?.status === "applied"){
+        showOperatorCommandStatus("Operator command confirmed (revision " + result.revision + ").");
+      }else if(result?.status === "rejected"){
+        showOperatorCommandStatus("Operator command rejected: " + (result.reason || "no change") + ".",true);
+      }else{
+        showOperatorCommandStatus("Operator command unconfirmed — check the show before retrying.",true);
+      }
+    }).catch(()=>{
+      if(request === latestOperatorRequest) showOperatorCommandStatus("Operator command unconfirmed — check the show before retrying.",true);
+    });
   }
 
   function start(){

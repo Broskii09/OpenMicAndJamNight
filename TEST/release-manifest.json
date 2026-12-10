@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "environment": "test",
-  "sourceCommit": "112b2c30d3ec224c9a585f558331aa8ab7f3f588",
-  "updatedAt": "2026-12-10T10:04:35-06:00",
-  "version": "112b2c30d3ec224c9a585f558331aa8ab7f3f588-9a3688b7a943e39e-test",
-  "runtimeSha256": "9a3688b7a943e39eeacf25e3ed3963a95d90be5288f4d37ee9ee2ebaaae25401",
+  "sourceCommit": "29ce0f751bd7a4eee2d798266a05d5a7a33b3678",
+  "updatedAt": "2026-12-10T15:33:55-06:00",
+  "version": "29ce0f751bd7a4eee2d798266a05d5a7a33b3678-31b8a191c5003d21-test",
+  "runtimeSha256": "31b8a191c5003d214c2d1bedc3598905f18237f5a698e65cf7c0de656f38919d",
   "files": [
     {
       "path": "ads_manifest.json",
@@ -83,23 +83,23 @@
     },
     {
       "path": "operator.html",
-      "bytes": 73702,
-      "sha256": "9400efe4abc73b8ff361c485316d5d8e87b39a2ce7ad72b2efebd65a56d213e3"
+      "bytes": 76144,
+      "sha256": "188234874ac54ee3f050e5570fac5379c956d8a3c309c08f3ca970411dc26c50"
     },
     {
       "path": "operator.js",
-      "bytes": 342771,
-      "sha256": "794ffb233e2aeb83d5f50d5c6d6f026984bbe83a61970fb34b0783cba4cbc767"
+      "bytes": 358771,
+      "sha256": "38595667f2936f58adfd7088d58dc9b8be56790eb26de6bda442967edf80322d"
     },
     {
       "path": "shared.js",
-      "bytes": 77197,
-      "sha256": "004aa59efbdc153188600a427978dee71dfa662fdf0ca5cbdeb060727b7f30cc"
+      "bytes": 103050,
+      "sha256": "153544b52b834dd5b9fc4d9c92227b33d56c34b5670abe9f9bab2f6550a9498a"
     },
     {
       "path": "site-version.json",
       "bytes": 151,
-      "sha256": "4150cd8292fab130577d98f9047c6f71751b549dd98df106266eec5cc4c5b2e6"
+      "sha256": "07ecf5e042b69d6223ae8290aef7f1643547686dc37826676b4ff524b7048415"
     },
     {
       "path": "soundboard.html",
@@ -108,8 +108,8 @@
     },
     {
       "path": "soundboard.js",
-      "bytes": 78466,
-      "sha256": "878b803037439db764473cf7d9e4117c25d992e204e0c54abdab8a421c0d3e77"
+      "bytes": 79959,
+      "sha256": "3ea82561c92b0d8eee62932f3699d3359a93ecdec697771266002783a2973142"
     },
     {
       "path": "viewer.html",
