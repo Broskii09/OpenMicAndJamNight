@@ -14,19 +14,19 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Broskii09/OpenMicAndJamNight
-          ref: 09a1e21813ec46a5b3399ca328e7c30c86621a03
+          ref: 5655a143df8267e88acc44b2ae23bc2f9cff8f73
           path: staged
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
           repository: Broskii09/OMJN
-          ref: 112b2c30d3ec224c9a585f558331aa8ab7f3f588
+          ref: 29ce0f751bd7a4eee2d798266a05d5a7a33b3678
           path: baseline
           persist-credentials: false
       - name: Verify public HTTPS bytes against certified staged release
         run: |
           python3 - <<'PY'
-          import hashlib,json,pathlib,urllib.request,urllib.parse
+          import hashlib,json,pathlib,urllib.request,urllib.parse,time
           base='https://broskii09.github.io/OpenMicAndJamNight/'
           root=pathlib.Path('staged')
           def get(path):
@@ -38,13 +38,21 @@ jobs:
               print('HTTPS 200',path,len(b))
               return b
           sha=lambda b:hashlib.sha256(b).hexdigest()
-          manifest=get('TEST/release-manifest.json')
-          assert sha(manifest)=='4a170bc6a577b96245afbde9edb0ac4bc97fb4cb51f2e0169a978068b0c5add6'
+          # Allow Pages and edge caches to converge, but never accept stale bytes.
+          for attempt in range(24):
+              try:
+                  manifest=get('TEST/release-manifest.json')
+                  if manifest==(root/'TEST/release-manifest.json').read_bytes(): break
+              except (OSError,AssertionError) as e:
+                  print('Waiting for published release:',str(e))
+              if attempt==23: raise RuntimeError('Expected release did not become available')
+              time.sleep(10)
+          assert sha(manifest)=='04cb124e503f202c0e309ce85de380c6de7ae50cc6a7877059699f8cb3004ec5'
           assert manifest==(root/'TEST/release-manifest.json').read_bytes()
           m=json.loads(manifest)
-          assert m['sourceCommit']=='112b2c30d3ec224c9a585f558331aa8ab7f3f588'
+          assert m['sourceCommit']=='29ce0f751bd7a4eee2d798266a05d5a7a33b3678'
           assert m['environment']=='test' and len(m['files'])==23
-          assert m['runtimeSha256']=='9a3688b7a943e39eeacf25e3ed3963a95d90be5288f4d37ee9ee2ebaaae25401'
+          assert m['runtimeSha256']=='31b8a191c5003d214c2d1bedc3598905f18237f5a698e65cf7c0de656f38919d'
           for f in m['files']:
               b=get('TEST/'+f['path'])
               assert len(b)==f['bytes'] and sha(b)==f['sha256'],f['path']
@@ -148,6 +156,36 @@ jobs:
             expect(errors).toEqual([]);
             console.log("PASS live root redirect, four hosted pages, active/standby Operator, Viewer sync, Soundboard remote command, scoped storage/channel/asset/audio-cache, unchanged synthetic legacy and production sentinel keys. Audio fixture intercepted; no production app loaded.");
           });
+          test("portable archive restores real image into a fresh hosted browser profile",async({browser})=>{
+            const a=await browser.newContext({timezoneId:"America/Chicago",acceptDownloads:true}),b=await browser.newContext({timezoneId:"America/Chicago",acceptDownloads:true});
+            try{
+              const op=await a.newPage();await op.goto(hosted+"operator.html");await expect(op.locator("body")).toHaveAttribute("data-operator-ownership","active");
+              const fixture=await op.evaluate(async()=>{
+                const s=OMJN.defaultState();s.showTitle="Hosted archive probe";s.operatorPrefs.enableSponsorAdSlots=true;
+                const c=document.createElement("canvas");c.width=32;c.height=32;const x=c.getContext("2d");x.fillStyle="#cc3311";x.fillRect(0,0,32,32);
+                const image=await new Promise(resolve=>c.toBlob(resolve,"image/png"));
+                await OMJN.putAsset("host-image",image);
+                s.queue=[{id:"host-slot",displayName:"Hosted archive performer",slotTypeId:"musician",status:"QUEUED",media:{imageAssetId:"host-image",mediaLayout:"IMAGE_ONLY"}}];
+                return s;
+              });
+              await op.locator("#importFile").setInputFiles({name:"fixture.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(fixture))});
+              await expect.poll(()=>op.evaluate(()=>OMJN.loadState().showTitle)).toBe(fixture.showTitle);
+              await op.locator("#btnSettings").click();await op.locator('.settingsTabBtn[data-tab="advanced"]').click();
+              const pending=op.waitForEvent("download");await op.locator("#btnExportShowArchive").click();const download=await pending,stream=await download.createReadStream(),parts=[];
+              for await(const part of stream)parts.push(part);
+              const target=await b.newPage();await target.goto(hosted+"operator.html");await expect(target.locator("body")).toHaveAttribute("data-operator-ownership","active");
+              expect(await target.evaluate(()=>OMJN.listAssetKeys())).toEqual([]);
+              await target.locator("#btnSettings").click();await target.locator('.settingsTabBtn[data-tab="advanced"]').click();
+              target.once("dialog",d=>d.accept());
+              await target.locator("#showArchiveFile").setInputFiles({name:"probe.omjnshow",mimeType:"application/octet-stream",buffer:Buffer.concat(parts)});
+              await expect(target.locator("#showArchiveStatus")).toContainText("Archive restored — 1");
+              const source=await op.evaluate(async()=>Array.from(new Uint8Array(await (await OMJN.getAsset("host-image")).arrayBuffer())));
+              const restored=await target.evaluate(async()=>{const id=OMJN.mediaReferences(OMJN.loadState())[0].id;return {scope:OMJN.appScope,id,bytes:Array.from(new Uint8Array(await(await OMJN.getAsset(id)).arrayBuffer()))};});
+              expect(restored.scope).toBe(scope);expect(restored.id).not.toBe("host-image");expect(restored.bytes).toEqual(source);
+              console.log("PASS fresh-profile portable archive via actual hosted Operator controls, remapped media and byte integrity");
+            }finally{await a.close();await b.close();}
+          });
+          
           JS
           cat > live-preview.config.cjs <<'JS'
           module.exports={testDir:"./tests",testMatch:"live-hosting-isolation.spec.js",timeout:90000,workers:1,use:{browserName:"chromium",timezoneId:"America/Chicago",trace:"retain-on-failure",screenshot:"only-on-failure",launchOptions:{args:["--autoplay-policy=no-user-gesture-required"]}}};
