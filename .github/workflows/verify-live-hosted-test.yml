@@ -105,6 +105,11 @@ jobs:
             track(page);
             await page.goto(origin+"/OpenMicAndJamNight/");
             await expect(page).toHaveURL(hosted);
+            // A meta refresh can change the URL before the new document has executed shared.js.
+            await page.waitForFunction(()=>typeof window.OMJN !== "undefined" && typeof window.OMJN.appScope === "string");
+            await expect(page.getByRole("link",{name:"Open Operator"})).toHaveAttribute("href","./operator.html");
+            await expect(page.getByRole("link",{name:"Open Viewer"})).toHaveAttribute("href","./viewer.html");
+            await expect(page.getByRole("link",{name:"Soundboard",exact:true})).toHaveAttribute("href","./soundboard.html");
             expect(await page.evaluate(()=>OMJN.appScope)).toBe(scope);
             const op=await context.newPage();track(op);await op.goto(hosted+"operator.html");
             await expect(op.locator("body")).toHaveAttribute("data-operator-ownership","active");
