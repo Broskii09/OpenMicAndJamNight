@@ -1,0 +1,156 @@
+name: Verify LIVE hosted TEST
+on:
+  push:
+    branches: [preview-validation]
+    paths: ['.github/workflows/verify-live-hosted-test.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify-live:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Broskii09/OpenMicAndJamNight
+          ref: 09a1e21813ec46a5b3399ca328e7c30c86621a03
+          path: staged
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Broskii09/OMJN
+          ref: 112b2c30d3ec224c9a585f558331aa8ab7f3f588
+          path: baseline
+          persist-credentials: false
+      - name: Verify public HTTPS bytes against certified staged release
+        run: |
+          python3 - <<'PY'
+          import hashlib,json,pathlib,urllib.request,urllib.parse
+          base='https://broskii09.github.io/OpenMicAndJamNight/'
+          root=pathlib.Path('staged')
+          def get(path):
+              url=base+urllib.parse.quote(path,safe='/')
+              req=urllib.request.Request(url,headers={'Cache-Control':'no-cache','User-Agent':'OMJN-release-verification'})
+              with urllib.request.urlopen(req,timeout=30) as r:
+                  assert r.status==200 and r.geturl()==url,(path,r.status,r.geturl())
+                  b=r.read()
+              print('HTTPS 200',path,len(b))
+              return b
+          sha=lambda b:hashlib.sha256(b).hexdigest()
+          manifest=get('TEST/release-manifest.json')
+          assert sha(manifest)=='4a170bc6a577b96245afbde9edb0ac4bc97fb4cb51f2e0169a978068b0c5add6'
+          assert manifest==(root/'TEST/release-manifest.json').read_bytes()
+          m=json.loads(manifest)
+          assert m['sourceCommit']=='112b2c30d3ec224c9a585f558331aa8ab7f3f588'
+          assert m['environment']=='test' and len(m['files'])==23
+          assert m['runtimeSha256']=='9a3688b7a943e39eeacf25e3ed3963a95d90be5288f4d37ee9ee2ebaaae25401'
+          for f in m['files']:
+              b=get('TEST/'+f['path'])
+              assert len(b)==f['bytes'] and sha(b)==f['sha256'],f['path']
+              assert b==(root/'TEST'/f['path']).read_bytes(),f['path']
+          for path in ['index.html','release-provenance.json']:
+              assert get(path)==(root/path).read_bytes(),path
+          print('PASS public HTTPS exact bytes: 24 TEST files plus root redirect and provenance')
+          PY
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install certified Playwright dependencies
+        working-directory: baseline/OMJN/TEST
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+      - name: Exercise live hosted pages in isolated browser
+        working-directory: baseline/OMJN/TEST
+        run: |
+          cat > tests/live-hosting-isolation.spec.js <<'JS'
+          const {test,expect}=require("@playwright/test");
+          const {addPerformerFromFirstOpenSlot,startNextPerformer}=require("./omjn-test-helpers");
+          const origin="https://broskii09.github.io",legacy=origin+"/__omjn_validation_sentinel__/",hosted=origin+"/OpenMicAndJamNight/TEST/";
+          const scope="openmicandjamnight-test",prefix="omjn."+scope+".";
+          function wave(){
+            const rate=8000,samples=8000,bytes=samples*2,b=Buffer.alloc(44+bytes);
+            b.write("RIFF");b.writeUInt32LE(36+bytes,4);b.write("WAVEfmt ",8);b.writeUInt32LE(16,16);b.writeUInt16LE(1,20);b.writeUInt16LE(1,22);b.writeUInt32LE(rate,24);b.writeUInt32LE(rate*2,28);b.writeUInt16LE(2,32);b.writeUInt16LE(16,34);b.write("data",36);b.writeUInt32LE(bytes,40);return b;
+          }
+          test("LIVE hosted TEST uses isolated state, channels, settings, IndexedDB and same-origin sentinel keys",async({context,page})=>{
+            test.setTimeout(90000);
+            await context.route("**/*",async r=>{
+              const url=r.request().url();
+              if(url===hosted+"soundboard_manifest.json")return r.fulfill({json:{categories:[{label:"QA",sounds:[{name:"Cache Probe.wav",mimeType:"audio/wav",url:"./cache-probe.wav"}]}]}});
+              if(url===hosted+"cache-probe.wav")return r.fulfill({contentType:"audio/wav",body:wave()});
+              if(url===legacy)return r.fulfill({contentType:"text/html",body:"<!doctype html><title>Isolated QA sentinel</title>"});
+              return (url===origin+"/OpenMicAndJamNight/"||url.startsWith(hosted))?r.continue():r.abort();
+            });
+            const errors=[];
+            const old=await context.newPage();
+            // Seed synthetic legacy keys in a fresh browser context; never load the production application.
+            await old.goto(legacy);
+            await old.evaluate(()=>{
+              localStorage.setItem("omjn.test.showState.v1",JSON.stringify({queue:[{displayName:"Legacy Isolation Sentinel"}]}));
+              localStorage.setItem("omjn_soundboard_master_vol_v1","77");
+              localStorage.setItem("omjn.test.soundboard.masterVol.v1","81");
+              localStorage.setItem("omjn.prod.showState.v1","PRODUCTION SENTINEL");
+            });
+            const oldRaw=await old.evaluate(()=>localStorage.getItem("omjn.test.showState.v1"));
+            await context.addInitScript(()=>{
+              window.__reads=[];window.__writes=[];window.__db=[];window.__bc=[];
+              const get=Storage.prototype.getItem,set=Storage.prototype.setItem,open=IDBFactory.prototype.open,BC=window.BroadcastChannel;
+              Storage.prototype.getItem=function(k){window.__reads.push(String(k));return get.call(this,k)};
+              Storage.prototype.setItem=function(k,v){window.__writes.push(String(k));return set.call(this,k,v)};
+              IDBFactory.prototype.open=function(n,...args){window.__db.push(n);return open.call(this,n,...args)};
+              window.BroadcastChannel=class extends BC{constructor(n){super(n);window.__bc.push(n)}};
+            });
+            const track=p=>p.on("pageerror",e=>errors.push(e.message));
+            track(page);
+            await page.goto(origin+"/OpenMicAndJamNight/");
+            await expect(page).toHaveURL(hosted);
+            expect(await page.evaluate(()=>OMJN.appScope)).toBe(scope);
+            const op=await context.newPage();track(op);await op.goto(hosted+"operator.html");
+            await expect(op.locator("body")).toHaveAttribute("data-operator-ownership","active");
+            expect(await op.evaluate(()=>OMJN.loadState().queue.some(s=>s.displayName==="Legacy Isolation Sentinel"))).toBe(false);
+            const standby=await context.newPage();track(standby);await standby.goto(hosted+"operator.html");
+            await expect(standby.locator("body")).toHaveAttribute("data-operator-ownership","standby");
+            await addPerformerFromFirstOpenSlot(op,"Hosted Isolation Sentinel");
+            await startNextPerformer(op);
+            const viewer=await context.newPage();track(viewer);await viewer.goto(hosted+"viewer.html");
+            await expect(viewer.locator("#nowName")).toContainText("Hosted Isolation Sentinel");
+            const soundboard=await context.newPage();track(soundboard);await soundboard.goto(hosted+"soundboard.html");
+            await expect(soundboard.locator("#sbNow")).toContainText("Hosted Isolation Sentinel");
+            if(await soundboard.locator("#sbEnableBtn").isVisible()) await soundboard.locator("#sbEnableBtn").click();
+            await expect(soundboard.locator("#sbEnable")).toBeHidden();
+            const before=await op.evaluate(()=>OMJN.loadState().timer.baseDurationMs);
+            await soundboard.locator("#sbPlus30").click();
+            await expect.poll(()=>op.evaluate(()=>OMJN.loadState().timer.baseDurationMs)).toBe(before+30000);
+            expect(await old.evaluate(()=>localStorage.getItem("omjn.test.showState.v1"))).toBe(oldRaw);
+            expect(await old.evaluate(()=>localStorage.getItem("omjn.prod.showState.v1"))).toBe("PRODUCTION SENTINEL");
+            // Actual asset write/read and real Soundboard local audio cache path.
+            expect(await op.evaluate(async()=>{await OMJN.putAsset("hosted-probe",new Blob(["probe"]));return !!await OMJN.getAsset("hosted-probe")})).toBe(true);
+            expect(await op.evaluate(()=>window.__db)).toContain("omjn_openmicandjamnight-test_assets_v1");
+            await soundboard.locator('.sbPad[data-sound-id="local_0_0"]').click();
+            await expect.poll(()=>soundboard.evaluate(async()=>{const dbs=await indexedDB.databases();return dbs.map(d=>d.name)})).toContain("omjn_openmicandjamnight-test_soundboard");
+            expect(await soundboard.evaluate(()=>window.__db)).toContain("omjn_openmicandjamnight-test_soundboard");
+            // Read/write instrumentation verifies no legacy pref migration or cross-scope access.
+            for(const p of [page,op,viewer,soundboard,standby]){
+              const audit=await p.evaluate(()=>({reads:window.__reads,writes:window.__writes,channels:window.__bc,dbs:window.__db}));
+              expect([...audit.reads,...audit.writes].filter(k=>!k.startsWith(prefix))).toEqual([]);
+              expect(audit.channels.filter(k=>k!=="omjn_openmicandjamnight-test_channel_v1")).toEqual([]);
+              expect(audit.dbs.filter(k=>!k.startsWith("omjn_openmicandjamnight-test_"))).toEqual([]);
+            }
+            expect(await old.evaluate(()=>localStorage.getItem("omjn_soundboard_master_vol_v1"))).toBe("77");
+            expect(await old.evaluate(()=>localStorage.getItem("omjn.test.soundboard.masterVol.v1"))).toBe("81");
+            expect(await old.evaluate(()=>localStorage.getItem("omjn.test.showState.v1"))).toBe(oldRaw);
+            expect(errors).toEqual([]);
+            console.log("PASS live root redirect, four hosted pages, active/standby Operator, Viewer sync, Soundboard remote command, scoped storage/channel/asset/audio-cache, unchanged synthetic legacy and production sentinel keys. Audio fixture intercepted; no production app loaded.");
+          });
+          JS
+          cat > live-preview.config.cjs <<'JS'
+          module.exports={testDir:"./tests",testMatch:"live-hosting-isolation.spec.js",timeout:90000,workers:1,use:{browserName:"chromium",timezoneId:"America/Chicago",trace:"retain-on-failure",screenshot:"only-on-failure",launchOptions:{args:["--autoplay-policy=no-user-gesture-required"]}}};
+          JS
+          npx playwright test --config live-preview.config.cjs
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: live-hosted-test-diagnostics
+          path: baseline/OMJN/TEST/test-results/
+          if-no-files-found: ignore
