@@ -1,0 +1,80 @@
+name: Verify staged hosted TEST
+on:
+  push:
+    branches: [preview-validation]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Broskii09/OpenMicAndJamNight
+          ref: 09a1e21813ec46a5b3399ca328e7c30c86621a03
+          path: staged
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Broskii09/OMJN
+          ref: 112b2c30d3ec224c9a585f558331aa8ab7f3f588
+          path: baseline
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify staged manifest and exact release scope
+        run: |
+          python3 - <<'PY'
+          import hashlib,json,pathlib
+          root=pathlib.Path('staged')
+          p=root/'TEST'
+          m=json.loads((p/'release-manifest.json').read_text())
+          digest=lambda b:hashlib.sha256(b).hexdigest()
+          assert m['sourceCommit']=='112b2c30d3ec224c9a585f558331aa8ab7f3f588'
+          assert m['environment']=='test'
+          assert digest((p/'release-manifest.json').read_bytes())=='4a170bc6a577b96245afbde9edb0ac4bc97fb4cb51f2e0169a978068b0c5add6'
+          for f in m['files']:
+            b=(p/f['path']).read_bytes()
+            assert len(b)==f['bytes'] and digest(b)==f['sha256'],f['path']
+          expected={f['path'] for f in m['files']}|{'release-manifest.json'}
+          assert {str(f.relative_to(p)) for f in p.rglob('*') if f.is_file()}==expected
+          runtime=[f for f in m['files'] if f['path']!='site-version.json']
+          assert digest((json.dumps(runtime,indent=2)+'\n').encode())==m['runtimeSha256']
+          assert set(f.name for f in root.iterdir())- {'.git'}=={'.nojekyll','TEST','index.html','release-provenance.json'}
+          print('PASS 24 TEST files and TEST-only root; runtime',m['runtimeSha256'])
+          PY
+          for f in staged/TEST/*.js; do node --check "$f"; done
+      - name: Install certified baseline Playwright dependencies
+        working-directory: baseline/OMJN/TEST
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+      - name: Rehearse same-origin public paths and browser isolation
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/site/OpenMicAndJamNight" "$RUNNER_TEMP/site/OMJN/TEST"
+          cp -a staged/TEST staged/index.html "$RUNNER_TEMP/site/OpenMicAndJamNight/"
+          cp -a baseline/OMJN/TEST/*.html baseline/OMJN/TEST/*.js baseline/OMJN/TEST/*.css baseline/OMJN/TEST/*.json baseline/OMJN/TEST/favicon.* baseline/OMJN/TEST/assets "$RUNNER_TEMP/site/OMJN/TEST/"
+          cp validation/hosting-isolation.spec.js baseline/OMJN/TEST/tests/hosting-isolation.spec.js
+          cd baseline/OMJN/TEST
+          cat > hosted-preview.config.cjs <<'JS'
+          module.exports={testDir:"./tests",testMatch:"hosting-isolation.spec.js",timeout:90000,workers:1,use:{browserName:"chromium",timezoneId:"America/Chicago",trace:"retain-on-failure",screenshot:"only-on-failure",launchOptions:{args:["--autoplay-policy=no-user-gesture-required"]}}};
+          JS
+          python3 -m http.server 3010 --bind 127.0.0.1 --directory "$RUNNER_TEMP/site" > "$RUNNER_TEMP/omjn-preview-http.log" 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          for i in {1..20}; do curl -fsS http://127.0.0.1:3010/OpenMicAndJamNight/TEST/ >/dev/null && break; sleep 1; done
+          npx playwright test --config hosted-preview.config.cjs
+      - name: Upload failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hosted-test-verification-diagnostics
+          path: baseline/OMJN/TEST/test-results/
+          if-no-files-found: ignore
