@@ -38,6 +38,7 @@ test("hosted TEST uses separate locks, state, channels, settings and IndexedDB o
   track(page);
   await page.goto(origin+"/OpenMicAndJamNight/");
   await expect(page).toHaveURL(hosted);
+  await page.waitForFunction(()=>typeof OMJN !== 'undefined' && typeof OMJN.appScope === 'string');
   expect(await page.evaluate(()=>OMJN.appScope)).toBe(scope);
   const op=await context.newPage();track(op);await op.goto(hosted+"operator.html");
   await expect(op.locator("body")).toHaveAttribute("data-operator-ownership","active");
@@ -75,4 +76,34 @@ test("hosted TEST uses separate locks, state, channels, settings and IndexedDB o
   expect(await old.evaluate(()=>localStorage.getItem("omjn.test.showState.v1"))).toBe(oldRaw);
   expect(errors).toEqual([]);
   console.log("PASS same-origin legacy and hosted active Operators, preview standby, Viewer sync, Soundboard command, scoped storage/channel/asset/audio-cache, root redirect.");
+});
+
+test("portable archive restores real image into a fresh hosted browser profile",async({browser})=>{
+  const a=await browser.newContext({timezoneId:"America/Chicago",acceptDownloads:true}),b=await browser.newContext({timezoneId:"America/Chicago",acceptDownloads:true});
+  try{
+    const op=await a.newPage();await op.goto(hosted+"operator.html");await expect(op.locator("body")).toHaveAttribute("data-operator-ownership","active");
+    const fixture=await op.evaluate(async()=>{
+      const s=OMJN.defaultState();s.showTitle="Hosted archive probe";s.operatorPrefs.enableSponsorAdSlots=true;
+      const c=document.createElement("canvas");c.width=32;c.height=32;const x=c.getContext("2d");x.fillStyle="#cc3311";x.fillRect(0,0,32,32);
+      const image=await new Promise(resolve=>c.toBlob(resolve,"image/png"));
+      await OMJN.putAsset("host-image",image);
+      s.queue=[{id:"host-slot",displayName:"Hosted archive performer",slotTypeId:"musician",status:"QUEUED",media:{imageAssetId:"host-image",mediaLayout:"IMAGE_ONLY"}}];
+      return s;
+    });
+    await op.locator("#importFile").setInputFiles({name:"fixture.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(fixture))});
+    await expect.poll(()=>op.evaluate(()=>OMJN.loadState().showTitle)).toBe(fixture.showTitle);
+    await op.locator("#btnSettings").click();await op.locator('.settingsTabBtn[data-tab="advanced"]').click();
+    const pending=op.waitForEvent("download");await op.locator("#btnExportShowArchive").click();const download=await pending,stream=await download.createReadStream(),parts=[];
+    for await(const part of stream)parts.push(part);
+    const target=await b.newPage();await target.goto(hosted+"operator.html");await expect(target.locator("body")).toHaveAttribute("data-operator-ownership","active");
+    expect(await target.evaluate(()=>OMJN.listAssetKeys())).toEqual([]);
+    await target.locator("#btnSettings").click();await target.locator('.settingsTabBtn[data-tab="advanced"]').click();
+    target.once("dialog",d=>d.accept());
+    await target.locator("#showArchiveFile").setInputFiles({name:"probe.omjnshow",mimeType:"application/octet-stream",buffer:Buffer.concat(parts)});
+    await expect(target.locator("#showArchiveStatus")).toContainText("Archive restored — 1");
+    const source=await op.evaluate(async()=>Array.from(new Uint8Array(await (await OMJN.getAsset("host-image")).arrayBuffer())));
+    const restored=await target.evaluate(async()=>{const id=OMJN.mediaReferences(OMJN.loadState())[0].id;return {scope:OMJN.appScope,id,bytes:Array.from(new Uint8Array(await(await OMJN.getAsset(id)).arrayBuffer()))};});
+    expect(restored.scope).toBe(scope);expect(restored.id).not.toBe("host-image");expect(restored.bytes).toEqual(source);
+    console.log("PASS fresh-profile portable archive via actual hosted Operator controls, remapped media and byte integrity");
+  }finally{await a.close();await b.close();}
 });

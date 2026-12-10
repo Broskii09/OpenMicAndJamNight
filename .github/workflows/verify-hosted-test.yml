@@ -16,13 +16,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Broskii09/OpenMicAndJamNight
-          ref: 09a1e21813ec46a5b3399ca328e7c30c86621a03
+          ref: 5655a143df8267e88acc44b2ae23bc2f9cff8f73
           path: staged
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
           repository: Broskii09/OMJN
-          ref: 112b2c30d3ec224c9a585f558331aa8ab7f3f588
+          ref: 29ce0f751bd7a4eee2d798266a05d5a7a33b3678
           path: baseline
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -36,9 +36,9 @@ jobs:
           p=root/'TEST'
           m=json.loads((p/'release-manifest.json').read_text())
           digest=lambda b:hashlib.sha256(b).hexdigest()
-          assert m['sourceCommit']=='112b2c30d3ec224c9a585f558331aa8ab7f3f588'
+          assert m['sourceCommit']=='29ce0f751bd7a4eee2d798266a05d5a7a33b3678'
           assert m['environment']=='test'
-          assert digest((p/'release-manifest.json').read_bytes())=='4a170bc6a577b96245afbde9edb0ac4bc97fb4cb51f2e0169a978068b0c5add6'
+          assert digest((p/'release-manifest.json').read_bytes())=='04cb124e503f202c0e309ce85de380c6de7ae50cc6a7877059699f8cb3004ec5'
           for f in m['files']:
             b=(p/f['path']).read_bytes()
             assert len(b)==f['bytes'] and digest(b)==f['sha256'],f['path']
@@ -47,9 +47,39 @@ jobs:
           runtime=[f for f in m['files'] if f['path']!='site-version.json']
           assert digest((json.dumps(runtime,indent=2)+'\n').encode())==m['runtimeSha256']
           assert set(f.name for f in root.iterdir())- {'.git'}=={'.nojekyll','TEST','index.html','release-provenance.json'}
+          prov=json.loads((root/'release-provenance.json').read_text())
+          assert prov['sourceRuntimeSha256']=='f07efafcf4b3180663b8993d13183abcd42ba6a9907d13bd0cdbe580cf1fd5e3'
+          assert prov['sourceManifestSha256']=='a0912fbf2b675f9854b7f1796e7d29a33ace69b45274d88a3fcdace43c6bdda8'
+          assert prov['rollbackCommit']=='09a1e21813ec46a5b3399ca328e7c30c86621a03'
+          assert m['runtimeSha256']=='31b8a191c5003d214c2d1bedc3598905f18237f5a698e65cf7c0de656f38919d'
           print('PASS 24 TEST files and TEST-only root; runtime',m['runtimeSha256'])
           PY
           for f in staged/TEST/*.js; do node --check "$f"; done
+      - name: Rebuild certified source and verify permitted adaptations
+        run: |
+          node baseline/OMJN/TEST/scripts/release.cjs build --repo "$PWD/baseline" --ref 29ce0f751bd7a4eee2d798266a05d5a7a33b3678 --out "$RUNNER_TEMP/omjn-source"
+          python3 - <<'PY'
+          import hashlib,json,pathlib,os
+          src=pathlib.Path(os.environ['RUNNER_TEMP'])/'omjn-source'
+          dst=pathlib.Path('staged/TEST')
+          digest=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
+          assert digest(src/'release-manifest.json')=='a0912fbf2b675f9854b7f1796e7d29a33ace69b45274d88a3fcdace43c6bdda8'
+          m=json.loads((src/'release-manifest.json').read_text())
+          for f in m['files']:
+              name=f['path']
+              if name=='site-version.json': continue
+              a=(src/name).read_bytes(); b=(dst/name).read_bytes()
+              if name.endswith('.html'): a=a.replace(b'<head>',b'<head>\n  <meta name="robots" content="noindex,nofollow">',1)
+              elif name=='shared.js':
+                  start=a.index(b'// Scope storage by path'); end=a.index(b'\nconst CHANNEL_NAME',start)
+                  a=a[:start]+b'// Dedicated hosted TEST namespace; never migrate original-site records.\nconst APP_SCOPE = "openmicandjamnight-test";\n'+a[end:]
+              elif name=='soundboard.js':
+                  start=a.index(b'function sbScopedStorageKey('); end=a.index(b'/* Soundboard page',start)
+                  a=a[:start]+b'function sbScopedStorageKey(suffix, legacyKey = ""){\n  // Dedicated hosted TEST: never read or copy original-site preferences.\n  return OMJN.scopedKey(suffix);\n}\n\n'+a[end:]
+                  a=a.replace(b'const DB_NAME = "omjn_soundboard";',b'const DB_NAME = "omjn_" + OMJN.appScope + "_soundboard";',1)
+              assert a==b,name
+          print('PASS exact certified source bytes plus approved hosting-only adaptations')
+          PY
       - name: Install certified baseline Playwright dependencies
         working-directory: baseline/OMJN/TEST
         run: |
