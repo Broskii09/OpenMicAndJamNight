@@ -1,0 +1,78 @@
+const {test,expect}=require("@playwright/test");
+const {addPerformerFromFirstOpenSlot,startNextPerformer}=require("./omjn-test-helpers");
+const origin="http://127.0.0.1:3010",legacy=origin+"/OMJN/TEST/",hosted=origin+"/OpenMicAndJamNight/TEST/";
+const scope="openmicandjamnight-test",prefix="omjn."+scope+".";
+function wave(){
+  const rate=8000,samples=8000,bytes=samples*2,b=Buffer.alloc(44+bytes);
+  b.write("RIFF");b.writeUInt32LE(36+bytes,4);b.write("WAVEfmt ",8);b.writeUInt32LE(16,16);b.writeUInt16LE(1,20);b.writeUInt16LE(1,22);b.writeUInt32LE(rate,24);b.writeUInt32LE(rate*2,28);b.writeUInt16LE(2,32);b.writeUInt16LE(16,34);b.write("data",36);b.writeUInt32LE(bytes,40);return b;
+}
+test("hosted TEST uses separate locks, state, channels, settings and IndexedDB on the SAME origin",async({context,page})=>{
+  test.setTimeout(90000);
+  await context.route("**/*",async r=>{
+    const url=r.request().url();
+    if(url===hosted+"soundboard_manifest.json")return r.fulfill({json:{categories:[{label:"QA",sounds:[{name:"Cache Probe.wav",mimeType:"audio/wav",url:"./cache-probe.wav"}]}]}});
+    if(url===hosted+"cache-probe.wav")return r.fulfill({contentType:"audio/wav",body:wave()});
+    return url.startsWith(origin+"/")?r.continue():r.abort();
+  });
+  const errors=[];
+  const old=await context.newPage();
+  await old.goto(legacy+"operator.html");
+  await expect(old.locator("body")).toHaveAttribute("data-operator-ownership","active");
+  await addPerformerFromFirstOpenSlot(old,"Legacy Isolation Sentinel");
+  await startNextPerformer(old);
+  await old.evaluate(()=>{
+    localStorage.setItem("omjn_soundboard_master_vol_v1","77");
+    localStorage.setItem("omjn.test.soundboard.masterVol.v1","81");
+    localStorage.setItem("omjn.prod.showState.v1","PRODUCTION SENTINEL");
+  });
+  const oldRaw=await old.evaluate(()=>localStorage.getItem("omjn.test.showState.v1"));
+  await context.addInitScript(()=>{
+    window.__reads=[];window.__writes=[];window.__db=[];window.__bc=[];
+    const get=Storage.prototype.getItem,set=Storage.prototype.setItem,open=IDBFactory.prototype.open,BC=window.BroadcastChannel;
+    Storage.prototype.getItem=function(k){window.__reads.push(String(k));return get.call(this,k)};
+    Storage.prototype.setItem=function(k,v){window.__writes.push(String(k));return set.call(this,k,v)};
+    IDBFactory.prototype.open=function(n,...args){window.__db.push(n);return open.call(this,n,...args)};
+    window.BroadcastChannel=class extends BC{constructor(n){super(n);window.__bc.push(n)}};
+  });
+  const track=p=>p.on("pageerror",e=>errors.push(e.message));
+  track(page);
+  await page.goto(origin+"/OpenMicAndJamNight/");
+  await expect(page).toHaveURL(hosted);
+  expect(await page.evaluate(()=>OMJN.appScope)).toBe(scope);
+  const op=await context.newPage();track(op);await op.goto(hosted+"operator.html");
+  await expect(op.locator("body")).toHaveAttribute("data-operator-ownership","active");
+  expect(await op.evaluate(()=>OMJN.loadState().queue.some(s=>s.displayName==="Legacy Isolation Sentinel"))).toBe(false);
+  const standby=await context.newPage();track(standby);await standby.goto(hosted+"operator.html");
+  await expect(standby.locator("body")).toHaveAttribute("data-operator-ownership","standby");
+  await addPerformerFromFirstOpenSlot(op,"Hosted Isolation Sentinel");
+  await startNextPerformer(op);
+  const viewer=await context.newPage();track(viewer);await viewer.goto(hosted+"viewer.html");
+  await expect(viewer.locator("#nowName")).toContainText("Hosted Isolation Sentinel");
+  const soundboard=await context.newPage();track(soundboard);await soundboard.goto(hosted+"soundboard.html");
+  await expect(soundboard.locator("#sbNow")).toContainText("Hosted Isolation Sentinel");
+  if(await soundboard.locator("#sbEnableBtn").isVisible()) await soundboard.locator("#sbEnableBtn").click();
+  await expect(soundboard.locator("#sbEnable")).toBeHidden();
+  const before=await op.evaluate(()=>OMJN.loadState().timer.baseDurationMs);
+  await soundboard.locator("#sbPlus30").click();
+  await expect.poll(()=>op.evaluate(()=>OMJN.loadState().timer.baseDurationMs)).toBe(before+30000);
+  expect(await old.evaluate(()=>localStorage.getItem("omjn.test.showState.v1"))).toBe(oldRaw);
+  expect(await old.evaluate(()=>localStorage.getItem("omjn.prod.showState.v1"))).toBe("PRODUCTION SENTINEL");
+  // Actual asset write/read and real Soundboard local audio cache path.
+  expect(await op.evaluate(async()=>{await OMJN.putAsset("hosted-probe",new Blob(["probe"]));return !!await OMJN.getAsset("hosted-probe")})).toBe(true);
+  expect(await op.evaluate(()=>window.__db)).toContain("omjn_openmicandjamnight-test_assets_v1");
+  await soundboard.locator('.sbPad[data-sound-id="local_0_0"]').click();
+  await expect.poll(()=>soundboard.evaluate(async()=>{const dbs=await indexedDB.databases();return dbs.map(d=>d.name)})).toContain("omjn_openmicandjamnight-test_soundboard");
+  expect(await soundboard.evaluate(()=>window.__db)).toContain("omjn_openmicandjamnight-test_soundboard");
+  // Read/write instrumentation verifies no legacy pref migration or cross-scope access.
+  for(const p of [page,op,viewer,soundboard,standby]){
+    const audit=await p.evaluate(()=>({reads:window.__reads,writes:window.__writes,channels:window.__bc,dbs:window.__db}));
+    expect([...audit.reads,...audit.writes].filter(k=>!k.startsWith(prefix))).toEqual([]);
+    expect(audit.channels.filter(k=>k!=="omjn_openmicandjamnight-test_channel_v1")).toEqual([]);
+    expect(audit.dbs.filter(k=>!k.startsWith("omjn_openmicandjamnight-test_"))).toEqual([]);
+  }
+  expect(await old.evaluate(()=>localStorage.getItem("omjn_soundboard_master_vol_v1"))).toBe("77");
+  expect(await old.evaluate(()=>localStorage.getItem("omjn.test.soundboard.masterVol.v1"))).toBe("81");
+  expect(await old.evaluate(()=>localStorage.getItem("omjn.test.showState.v1"))).toBe(oldRaw);
+  expect(errors).toEqual([]);
+  console.log("PASS same-origin legacy and hosted active Operators, preview standby, Viewer sync, Soundboard command, scoped storage/channel/asset/audio-cache, root redirect.");
+});
