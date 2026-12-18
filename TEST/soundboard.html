@@ -112,7 +112,7 @@
                         <input type="checkbox" id="sbRepeatClickLayerToggle" />
                         Repeat click layers
                       </label>
-                      <button class="btn tiny sbStopAllBtn" id="sbStopAll" type="button" title="Stop all sounds">Stop All</button>
+                      <button class="btn tiny sbStopAllBtn" id="sbStopAll" type="button" title="Immediately stop all local sound effects; check embedded music separately">Stop All</button>
                     </div>
 
                     <div class="sbSearchWrap">
@@ -122,8 +122,13 @@
                   </div>
 
                   <div class="sbHintRow">
-                    <div class="small" id="sbResultMeta">Tip: type anywhere to search • Up/Down selects • Enter toggles • 1–9/0 triggers your Learning Hotkeys (when not typing).</div>
+                    <div class="small" id="sbResultMeta">Tip: type anywhere to search • Up/Down selects • Enter toggles • 1–9/0 triggers assigned hotkeys (when not typing).</div>
                     <div class="small sbHintRight" id="sbRepeatHint">Click again = stop | Space = panic stop</div>
+                  </div>
+                  <div class="sbHintRow" id="sbPadPages" hidden style="display:none;align-items:center;justify-content:space-between" role="group" aria-label="Soundboard result pages">
+                    <button class="btn tiny" id="sbPadPagePrev" type="button" aria-label="Previous sound page">Previous</button>
+                    <span class="small" id="sbPadPageLabel" aria-live="polite"></span>
+                    <button class="btn tiny" id="sbPadPageNext" type="button" aria-label="Next sound page">Next</button>
                   </div>
                 </div>
 
@@ -149,6 +154,7 @@
                   </div>
                 </div>
 
+                <div class="small" id="sbExternalStopStatus" role="alert" hidden>Embedded music stop is unconfirmed. Use the player controls to stop playback. <button class="btn tiny" id="sbExternalStopVerified" type="button">Verified stopped</button></div>
                 <div class="sbEmbedFrameWrap" id="sbEmbedFrameWrap" aria-label="Embedded music player"></div>
                 <div class="small sbSafariTip" id="sbSafariTip" hidden>Tip: click inside the player once to allow playback in Safari.</div>
               </div>
@@ -225,7 +231,7 @@
           <div class="cardBody">
 
             <div class="row wrap sbSettingsRow" style="gap:10px; justify-content:flex-start; margin-top:12px; align-items:center;">
-              <div class="sbFadeWrap" title="Fade-out duration when stopping sounds (Spacebar panic stop stays instant)">
+              <div class="sbFadeWrap" title="Fade-out duration for individual sounds only; Stop All and Space are immediate">
                 <span class="small">Stop Fade</span>
                 <select id="sbStopFade" class="sbSelect" aria-label="Stop fade">
                   <option value="0">Instant</option>
@@ -240,6 +246,9 @@
                 <input type="checkbox" id="sbFreezeHotkeys" />
                 Freeze Hotkeys
               </label>
+              <label class="small"><input type="checkbox" id="sbLearnedHotkeys" /> Enable learned hotkey assignments</label>
+              <button class="btn tiny" id="sbReleaseMissingPins" type="button" disabled>Release unavailable pins</button>
+              <div class="small" id="sbHotkeyStatus" role="status">Manual hotkeys</div>
             </div>
 
           </div>
@@ -268,6 +277,9 @@
                   </label>
                 </div>
               </div>
+              <div class="row wrap" style="margin-top:10px;gap:8px;"><button class="btn small" id="sbCheckOffline" type="button">Check Offline Audio</button><button class="btn small" id="sbCacheInventory" type="button">Inspect Audio Cache</button></div>
+              <div class="small" id="sbCacheInventoryStatus" role="status" style="margin-top:8px;">No cache inventory performed.</div>
+              <div class="small" id="sbOfflineStatus" role="status" style="margin-top:8px;">Verify local cached audio before the show. Internet may still be required to load the page.</div>
               <div class="small" id="sbStatus" role="status" aria-live="polite" style="margin-top:10px; opacity:.9;">
                 Enter an API key + folder, then Refresh.
               </div>

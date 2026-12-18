@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "environment": "test",
-  "sourceCommit": "29ce0f751bd7a4eee2d798266a05d5a7a33b3678",
-  "updatedAt": "2026-12-10T15:33:55-06:00",
-  "version": "29ce0f751bd7a4eee2d798266a05d5a7a33b3678-31b8a191c5003d21-test",
-  "runtimeSha256": "31b8a191c5003d214c2d1bedc3598905f18237f5a698e65cf7c0de656f38919d",
+  "sourceCommit": "208c6fbc73fe2d5e4ae54469a55a9608f3f82fa5",
+  "updatedAt": "2026-12-18T15:51:35-06:00",
+  "version": "208c6fbc73fe2d5e4ae54469a55a9608f3f82fa5-281c21154d218174-test",
+  "runtimeSha256": "281c21154d21817436b43ec078c42ee38134ef7bec3920eb417b3583372c7cc9",
   "files": [
     {
       "path": "ads_manifest.json",
@@ -83,33 +83,33 @@
     },
     {
       "path": "operator.html",
-      "bytes": 76144,
-      "sha256": "188234874ac54ee3f050e5570fac5379c956d8a3c309c08f3ca970411dc26c50"
+      "bytes": 77089,
+      "sha256": "99f221441c727500448ee865773052498eeca76b74712eee16f50bb909026260"
     },
     {
       "path": "operator.js",
-      "bytes": 358771,
-      "sha256": "38595667f2936f58adfd7088d58dc9b8be56790eb26de6bda442967edf80322d"
+      "bytes": 364197,
+      "sha256": "c5d69829fb74a684de04fa2328f32b01e45b57f6db4f7763b329cb719511fa85"
     },
     {
       "path": "shared.js",
-      "bytes": 103050,
-      "sha256": "153544b52b834dd5b9fc4d9c92227b33d56c34b5670abe9f9bab2f6550a9498a"
+      "bytes": 113007,
+      "sha256": "c21d4d560cc65e0c6fa5edf4a44c97072262c51641a1a5989c7b6ded05778c6d"
     },
     {
       "path": "site-version.json",
       "bytes": 151,
-      "sha256": "07ecf5e042b69d6223ae8290aef7f1643547686dc37826676b4ff524b7048415"
+      "sha256": "aabc5139c29071b48134f321211e3846c2ced434d1f1831137c8cebc0fbf3512"
     },
     {
       "path": "soundboard.html",
-      "bytes": 15377,
-      "sha256": "5e221b322411050afba6b130725426f618ad1c2d4702de16f532664752300537"
+      "bytes": 17153,
+      "sha256": "fc2f588f44ef806e7ec320afd909e4e565e8f7a46643801c32d85cdcf7c7174d"
     },
     {
       "path": "soundboard.js",
-      "bytes": 79959,
-      "sha256": "3ea82561c92b0d8eee62932f3699d3359a93ecdec697771266002783a2973142"
+      "bytes": 108789,
+      "sha256": "c620ff863df26223a9270058373d2f0ca0983cd705896fcd53678b48c8a6b6b2"
     },
     {
       "path": "viewer.html",
@@ -118,8 +118,8 @@
     },
     {
       "path": "viewer.js",
-      "bytes": 75964,
-      "sha256": "e7ad94968228597a635bd6c78ca5e5787cc718c7c89a52a5928f476aa4a86ee4"
+      "bytes": 80142,
+      "sha256": "29ddca7e4f78ff59c490af529625d6e4640a3b2cce373e60ddd799b8d290998e"
     }
   ]
 }

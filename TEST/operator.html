@@ -920,6 +920,17 @@
 
                     <hr class="sep" />
 
+                    <h3 class="subhead">Clock &amp; Timer Reliability</h3>
+                    <div class="row wrap" style="gap:8px;">
+                      <button class="btn small" id="btnClockPauseRecover" type="button" disabled>Pause at Last Observed Time</button>
+                      <button class="btn small" id="btnClockAcknowledge" type="button" disabled>Acknowledge Clock Warning</button>
+                    </div>
+                    <pre class="small" id="clockDiagnosticsStatus" role="status" style="white-space:pre-wrap;overflow-wrap:anywhere;">Checking clock.</pre>
+                    <hr class="sep" />
+                    <h3 class="subhead">Window &amp; Viewer Diagnostics</h3>
+                    <pre class="small" id="windowDiagnosticsStatus" role="status" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:220px;overflow:auto;">Waiting for local window reports.</pre>
+                    <hr class="sep" />
+
                     <h3 class="subhead">Local Media &amp; History Diagnostics</h3>
                     <div class="small" style="margin-bottom:10px;">Read-only inventory of local image and video storage and recovery references. New Show and successful Import Show start a new undo/redo history; image blobs are retained. JSON show exports do not include image bytes.</div>
                     <div class="row wrap" style="gap:8px;">

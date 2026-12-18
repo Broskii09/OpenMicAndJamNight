@@ -4,6 +4,8 @@
  */
 const OMJN = (() => {
   const LEGACY_STORAGE_KEY = "omjn.showState.v1";
+  // Release tooling stamps the exact source commit into packaged shared.js.
+  const LOADED_RELEASE_SOURCE = "208c6fbc73fe2d5e4ae54469a55a9608f3f82fa5";
 
 // Dedicated hosted TEST namespace; never migrate original-site records.
 const APP_SCOPE = "openmicandjamnight-test";
@@ -111,6 +113,82 @@ const ASSET_DB = { name: `omjn_${APP_SCOPE}_assets_v1`, store: "assets" };
   let siteVersionLastError = "";
   let siteVersionLastReason = "";
 
+  const TAB_DIAGNOSTIC_PREFIX=scopedKey("tabDiagnostics.v1.");
+  const TAB_DIAGNOSTIC_TTL=8000, TAB_DIAGNOSTIC_LIMIT=64;
+  const runtimeProtocol="omjn-3f2", tabId=uid("tab");
+  const tabRole=(()=>{const p=String(location.pathname).split("/").pop().toLowerCase();return p==="operator.html"?"operator":p==="viewer.html"?"viewer":p==="soundboard.html"?"soundboard":"landing";})();
+  let diagnosticProvider=null, diagnosticSuspended=false, refreshGuard=null;
+  function getLoadedReleaseSource(){return /^[a-f0-9]{40}$/.test(LOADED_RELEASE_SOURCE)?LOADED_RELEASE_SOURCE:"";}
+  function markerSource(version){return /^([a-f0-9]{40})-[a-f0-9]{16}-(test|prod)$/.exec(String(version||""))?.[1]||"";}
+  function loadedSourceMismatch(){const loaded=getLoadedReleaseSource(),latest=markerSource(siteVersionLatest);return !!(loaded&&latest&&loaded!==latest);}
+  function getRefreshSafety(){
+    try{
+      const raw=localStorage.getItem(STORAGE_KEY);
+      if(raw!==null){
+        const s=JSON.parse(raw);assertSnapshotShape(s,true);
+        if(s.phase!=="SPLASH"||s.currentSlotId!=null||s.timer?.running!==false)return {safe:false,reason:"Wait until the show is off air (Splash)."};
+        if(s.viewerPrefs?.crowdPrompts?.enabled)return {safe:false,reason:"Turn off the active Crowd Prompt first."};
+      }else if(localStorage.getItem(STATE_BACKUP_KEY)!==null||localStorage.getItem(STATE_INVALID_KEY)!==null){
+        return {safe:false,reason:"Saved show unavailable; verify recovery before refreshing."};
+      }
+      if(hasOperatorOwnership()&&(persistence.save==="failed"||persistence.conflict))return {safe:false,reason:"Resolve the saved-state warning before refreshing."};
+      if(ownerMediaTransactions.size||pendingCommands.size)return {safe:false,reason:"Wait for pending media or remote commands."};
+      if(refreshGuard){const reason=refreshGuard();if(reason)return {safe:false,reason:String(reason)};}
+      return {safe:true,reason:"Off air; refresh manually when ready."};
+    }catch(_){return {safe:false,reason:"Show or local operation status unknown; verify before refreshing."};}
+  }
+  function setRefreshGuard(guard){refreshGuard=typeof guard==="function"?guard:null;updateRefreshSafety();}
+  function updateRefreshSafety(){
+    if(!siteUpdatePrompt||siteUpdatePrompt.hidden)return;
+    const s=getRefreshSafety(),button=siteUpdatePrompt.querySelector('[data-action="refresh"]'),note=siteUpdatePrompt.querySelector('[data-role="safety"]');
+    if(button){button.disabled=!s.safe;button.title=s.reason;}
+    if(note&&note.textContent!==s.reason)note.textContent=s.reason;
+  }
+  function writeTabDiagnostic(){
+    if(diagnosticSuspended)return;
+    try{
+      const info={id:tabId,role:tabRole,at:now(),visible:!document.hidden,runtimeProtocol,
+        loadedSource:getLoadedReleaseSource(),observedVersion:siteVersionBaseline,latestVersion:siteVersionLatest,
+        detail:null,clockWarning:!!getClockStatus().issue};
+      try{info.detail=diagnosticProvider?diagnosticProvider():null;}catch(_){info.providerError=true;}
+      const raw=JSON.stringify(info);if(raw.length<=4096)localStorage.setItem(TAB_DIAGNOSTIC_PREFIX+tabId,raw);
+    }catch(_){}
+  }
+  function setTabDiagnosticProvider(provider){diagnosticProvider=typeof provider==="function"?provider:null;writeTabDiagnostic();}
+  function getTabDiagnostics(){
+    const result={available:true,partial:false,stale:0,tabs:[]};
+    try{
+      const stamp=now(),loaded=getLoadedReleaseSource(),count=localStorage.length;
+      if(getClockStatus().issue)result.partial=true;
+      if(count>4096)result.partial=true;
+      for(let i=0;i<Math.min(count,4096);i++){
+        const key=localStorage.key(i);if(!key?.startsWith(TAB_DIAGNOSTIC_PREFIX))continue;
+        try{
+          const raw=localStorage.getItem(key);if(!raw||raw.length>4096){result.partial=true;continue;}
+          const r=JSON.parse(raw);
+          if(!r||typeof r.id!=="string"||r.id.length>160||key!==TAB_DIAGNOSTIC_PREFIX+r.id||!["operator","viewer","soundboard","landing"].includes(r.role)||!Number.isFinite(r.at)){result.partial=true;continue;}
+          const age=stamp-r.at;if(age>TAB_DIAGNOSTIC_TTL||age< -2000){result.stale++;continue;}
+          if(result.tabs.length>=TAB_DIAGNOSTIC_LIMIT){result.partial=true;continue;}
+          const other=/^[a-f0-9]{40}$/.test(r.loadedSource||"")?r.loadedSource:"";
+          let versionState="unknown";
+          if(typeof r.runtimeProtocol==="string"&&r.runtimeProtocol!==runtimeProtocol)versionState="different";
+          else if(loaded&&other)versionState=loaded===other?"same":"different";
+          else if(siteVersionBaseline&&typeof r.observedVersion==="string"&&r.observedVersion&&r.observedVersion!==siteVersionBaseline)versionState="marker-diff";
+          result.tabs.push({...r,loadedSource:other,age:Math.max(0,age),versionState});
+        }catch(_){result.partial=true;}
+      }
+    }catch(_){result.available=false;result.partial=true;}
+    result.tabs.sort((a,b)=>a.role.localeCompare(b.role)||a.id.localeCompare(b.id));return result;
+  }
+  function initTabDiagnostics(){
+    writeTabDiagnostic();
+    setInterval(()=>{writeTabDiagnostic();updateRefreshSafety();},1000);
+    window.addEventListener("pagehide",()=>{diagnosticSuspended=true;try{localStorage.removeItem(TAB_DIAGNOSTIC_PREFIX+tabId);}catch(_){}});
+    window.addEventListener("pageshow",()=>{diagnosticSuspended=false;writeTabDiagnostic();updateRefreshSafety();});
+    window.addEventListener("omjn:site-version",()=>{writeTabDiagnostic();updateRefreshSafety();});
+    document.addEventListener("visibilitychange",writeTabDiagnostic);
+  }
+
   function readDismissedSiteUpdateVersion(){
     try{
       return String(localStorage.getItem(SITE_UPDATE_DISMISS_KEY) || "").trim();
@@ -148,11 +226,13 @@ const ASSET_DB = { name: `omjn_${APP_SCOPE}_assets_v1`, store: "assets" };
     const dismissedVersion = readDismissedSiteUpdateVersion();
     const currentVersion = siteVersionBaseline || "";
     const latestVersion = siteVersionLatest || siteVersionBaseline || "";
-    const updateAvailable = !!(currentVersion && latestVersion && latestVersion !== currentVersion);
+    const updateAvailable = loadedSourceMismatch() || !!(currentVersion && latestVersion && latestVersion !== currentVersion);
     const promptVisible = !!(siteUpdatePrompt && siteUpdatePrompt.isConnected && !siteUpdatePrompt.hidden && siteUpdatePrompt.classList.contains("isVisible"));
     return {
       currentVersion,
       latestVersion,
+      loadedSource:getLoadedReleaseSource(),
+      loadedSourceMismatch:loadedSourceMismatch(),
       dismissedVersion,
       updateAvailable,
       promptVisible,
@@ -199,6 +279,7 @@ const ASSET_DB = { name: `omjn_${APP_SCOPE}_assets_v1`, store: "assets" };
       '<div class="omjnRefreshPromptBody">',
       '  <div class="omjnRefreshPromptTitle" data-role="title">Refresh available</div>',
       '  <div class="omjnRefreshPromptText" data-role="text">A newer version of this page is ready.</div>',
+      '  <div class="small" data-role="safety"></div>',
       '  <div class="omjnRefreshPromptActions">',
       '    <button class="btn primary tiny" type="button" data-action="refresh">Refresh</button>',
       '    <button class="btn tiny" type="button" data-action="dismiss">Dismiss</button>',
@@ -208,6 +289,7 @@ const ASSET_DB = { name: `omjn_${APP_SCOPE}_assets_v1`, store: "assets" };
     prompt.addEventListener("click", (e) => {
       const action = e.target?.closest?.("[data-action]")?.getAttribute("data-action");
       if(action === "refresh"){
+        if(!getRefreshSafety().safe){updateRefreshSafety();return;}
         location.reload();
         return;
       }
@@ -272,6 +354,7 @@ const ASSET_DB = { name: `omjn_${APP_SCOPE}_assets_v1`, store: "assets" };
     prompt.dataset.dismissVersion = dismissVersion;
     prompt.hidden = false;
     prompt.classList.add("isVisible");
+    updateRefreshSafety();
     dispatchSiteVersionEvent(mode === "update");
   }
 
@@ -288,12 +371,12 @@ const ASSET_DB = { name: `omjn_${APP_SCOPE}_assets_v1`, store: "assets" };
       if(!siteVersionBaseline){
         siteVersionBaseline = version;
         syncSiteVersionAttributes();
-        dispatchSiteVersionEvent(false);
-        hideSiteUpdatePrompt();
+        if(loadedSourceMismatch())showSiteUpdatePrompt(version,{mode:"update"});
+        else {dispatchSiteVersionEvent(false);hideSiteUpdatePrompt();}
         return getSiteUpdateStatus();
       }
       syncSiteVersionAttributes();
-      if(version !== siteVersionBaseline){
+      if(version !== siteVersionBaseline || loadedSourceMismatch()){
         dispatchSiteVersionEvent(true);
         showSiteUpdatePrompt(version, { mode: "update" });
       }else{
@@ -425,6 +508,60 @@ const ASSET_DB = { name: `omjn_${APP_SCOPE}_assets_v1`, store: "assets" };
   ];
 
   const now = () => Date.now();
+
+  // Wall-clock anchors remain canonical across tabs and ordinary reloads.
+  // The monotonic clock is only a local diagnostic, never persisted.
+  const CLOCK_DRIFT_LIMIT=2000, CLOCK_GAP_LIMIT=5000;
+  let clockSample=null, clockIssue=null, clockSequence=0, clockGap=null;
+  function sampleClock(reason="tick"){
+    const next={wall:now(),mono:performance.now()};
+    const previous=clockSample;clockSample=next;
+    if(!previous)return getClockStatus();
+    const wall=next.wall-previous.wall,mono=next.mono-previous.mono,drift=wall-mono;
+    if(!Number.isFinite(wall)||!Number.isFinite(mono))return getClockStatus();
+    if(mono<0||Math.abs(drift)>CLOCK_DRIFT_LIMIT){
+      clockIssue={id:++clockSequence,at:next.wall,reason,wallDelta:wall,monotonicDelta:mono,driftMs:drift};
+      reconcileState();writeTabDiagnostic();updateRefreshSafety();
+      window.dispatchEvent(new CustomEvent("omjn:clock-discontinuity",{detail:{...clockIssue}}));
+    }else if(Math.max(wall,mono)>CLOCK_GAP_LIMIT){
+      clockGap={at:next.wall,reason,elapsedMs:Math.max(wall,mono)};
+      reconcileState();writeTabDiagnostic();updateRefreshSafety();
+      window.dispatchEvent(new CustomEvent("omjn:clock-gap",{detail:{...clockGap}}));
+    }
+    return getClockStatus();
+  }
+  function getClockStatus(){return {issue:clockIssue?{...clockIssue}:null,gap:clockGap?{...clockGap}:null};}
+  function acknowledgeClockIssue(){clockIssue=null;return getClockStatus();}
+  function initClockMonitoring(){
+    sampleClock("init");
+    setInterval(()=>sampleClock(),1000);
+    const wake=reason=>{sampleClock(reason);reconcileState();writeTabDiagnostic();updateRefreshSafety();};
+    window.addEventListener("focus",()=>wake("focus"));
+    window.addEventListener("pageshow",()=>wake("pageshow"));
+    document.addEventListener("visibilitychange",()=>{if(!document.hidden)wake("visible");});
+  }
+  function timerAnchor(s){
+    if(!s?.timer?.running||!s.currentSlotId||!Number.isFinite(s.timer.startedAt))return null;
+    return JSON.stringify([s.stateLineage||null,s.currentSlotId,s.timer.startedAt,s.timer.elapsedMs||0]);
+  }
+  function captureHistorySnapshot(s,at=now()){
+    const snapshot=JSON.parse(JSON.stringify(s));
+    if(timerAnchor(snapshot))snapshot.historyTimerCapturedAt=at;
+    return JSON.stringify(snapshot);
+  }
+  function prepareHistoryTimer(next,current){
+    const captured=next.historyTimerCapturedAt;delete next.historyTimerCapturedAt;
+    if(!next.timer?.running)return next;
+    const anchor=timerAnchor(next);
+    if(anchor&&anchor===timerAnchor(current))return next;
+    // Returning to an earlier running segment must not charge the time
+    // spent away from it. Legacy entries use their last saved timestamp.
+    const started=next.timer.startedAt,at=Number.isFinite(captured)?captured:next.lastSavedAt;
+    if(!Number.isFinite(started)||!Number.isFinite(at)||at<started)throw Error("Historical running timer has no reliable capture time.");
+    next.timer.elapsedMs=Math.max(0,Number(next.timer.elapsedMs||0)+at-started);
+    next.timer.running=false;next.timer.startedAt=null;next.timer.pausedAt=now();next.phase="PAUSED";
+    return next;
+  }
 
   function uid(prefix="id"){
     return `${prefix}_${Math.random().toString(16).slice(2)}_${Date.now().toString(16)}`;
@@ -1588,7 +1725,7 @@ function houseBandActiveMembersByCategory(state){
     let elapsedMs = state.timer.elapsedMs || 0;
 
     if(state.timer.running && state.timer.startedAt){
-      elapsedMs += (now() - state.timer.startedAt);
+      elapsedMs += Math.max(0, now() - state.timer.startedAt);
     }
     if(elapsedMs < 0) elapsedMs = 0;
 
@@ -1824,9 +1961,13 @@ function houseBandActiveMembersByCategory(state){
         assert(Number.isSafeInteger(item.bytes)&&item.bytes>0&&item.bytes<=LIMITS.asset&&(total+=item.bytes)<=LIMITS.media,"Invalid asset size.");
         assert(typeof item.sha256==="string"&&/^[a-f0-9]{64}$/.test(item.sha256),"Invalid asset digest.");
         assert(offset+item.bytes<=file.size,"Archive payload is truncated.");
-        const blob=file.slice(offset,offset+item.bytes,item.mime);offset+=item.bytes;
-        assert(hex(await digest(blob))===item.sha256,"Asset SHA-256 mismatch: "+item.id);check();
-        entries.set(item.id,blob);
+        // Materialize the validated range before staging. File-backed slices
+        // can lose their range when persisted by native WebKit IndexedDB.
+        // Hash the exact detached bytes, preserving the v1 raw Blob format.
+        const bytes=await file.slice(offset,offset+item.bytes).arrayBuffer();offset+=item.bytes;check();
+        assert(bytes.byteLength===item.bytes,"Archive payload is truncated.");
+        assert(hex(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)))===item.sha256,"Asset SHA-256 mismatch: "+item.id);check();
+        entries.set(item.id,new Blob([bytes],{type:item.mime}));
       }
       assert(offset===file.size&&entries.size===refs.size,"Archive has missing or trailing payloads.");
       check();return {state,entries,createdAt:manifest.createdAt};
@@ -2368,6 +2509,8 @@ async function loadBitmapFromFile(f){
   }
 
   initSiteUpdatePrompt();
+  initTabDiagnostics();
+  initClockMonitoring();
 
 
   return {
@@ -2395,6 +2538,8 @@ async function loadBitmapFromFile(f){
     showArchiveCodec, freezeArchiveShow, prepareSafeArchiveRestore, stageArchiveAssets, restoreShowArchive, getStorageCapacity,
     formatMMSS, sanitizeText, applyThemeToDocument,
     getSiteVersion, getLatestSiteVersion,
-    getSiteUpdateStatus, checkForSiteUpdateNow, resetSiteUpdateDismissal, promptOpenTabsToRefresh
+    getSiteUpdateStatus, checkForSiteUpdateNow, resetSiteUpdateDismissal, promptOpenTabsToRefresh,
+    getLoadedReleaseSource, getTabDiagnostics, setTabDiagnosticProvider, getRefreshSafety, setRefreshGuard,
+    sampleClock, getClockStatus, acknowledgeClockIssue, timerAnchor, captureHistorySnapshot, prepareHistoryTimer
   };
 })();

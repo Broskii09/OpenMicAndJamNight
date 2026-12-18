@@ -111,7 +111,7 @@ function sbScopedStorageKey(suffix, legacyKey = ""){
   }
 
   function isHotkeyBlockedTarget(el){
-    return !!(el && typeof el.closest === "function" && el.closest("button, a[href], summary, [role='button'], .sbSplitHandle"));
+    return !!(el && typeof el.closest === "function" && el.closest("button, a[href], summary, [role='button'], .sbSplitHandle, [contenteditable]:not([contenteditable='false'])"));
   }
 
   function getModalFocusables(modal){
@@ -406,8 +406,26 @@ function initUiPrefs(){
 
   // fileId -> { meta, buffer, loading:boolean, promise?:Promise<AudioBuffer> }
   const soundCache = new Map();
+  // Limit retained decoded PCM, not persistent audio or currently playing nodes.
+  const DECODED_CACHE_BUDGET=256*1024*1024;
+  let cacheWriteFailures=0,lastCacheWriteError="",decodeEvictions=0,preloadGeneration=0;
+  const audioStats={peakPending:0,canceledPending:0,peakActive:0,peakActiveBytes:0,peakDecode:0,peakQueued:0,supersededDrive:0};
+  function decodedBytes(buffer){return buffer?buffer.length*buffer.numberOfChannels*4:0;}
+  function trimDecodedCache(){
+    let total=0;for(const entry of soundCache.values())total+=decodedBytes(entry.buffer);
+    for(const [id,entry] of soundCache){
+      if(total<=DECODED_CACHE_BUDGET)break;
+      if(entry.loading||!entry.buffer)continue;
+      total-=decodedBytes(entry.buffer);soundCache.delete(id);decodeEvictions++;updateLoadLabel(id);
+    }
+  }
+  function noteCacheWriteFailure(error){cacheWriteFailures++;lastCacheWriteError=String(error?.name||"Error");}
+
   // soundId -> Set<{src:AudioBufferSourceNode, gain:GainNode}> (for stop / live volume updates)
   const playing = new Map();
+  // Count nodes until their actual ended/disconnect callback, even after an instant Stop All.
+  const activeAudioNodes=new Set();
+  const MAX_ACTIVE_AUDIO_NODES=32,MAX_ACTIVE_AUDIO_BYTES=256*1024*1024,MAX_PENDING_PLAYS=64;
 
   function isSoundPlaying(soundId){
     const set = playing.get(soundId);
@@ -438,32 +456,31 @@ function initUiPrefs(){
   }
 
   async function ensureAudioReady(){
+    let timeout;
     try{
       if(ctx.state !== "running"){
-        await ctx.resume();
-      }
-
-      // Safari sometimes needs an actual start/stop while inside a user gesture.
-      if(ctx.state !== "running"){
+        // Start both operations synchronously within the actual user gesture.
+        const resume=ctx.resume();
         try{
-          const osc = ctx.createOscillator();
-          const g = ctx.createGain();
-          g.gain.value = 0;
+          const osc=ctx.createOscillator(),g=ctx.createGain();
+          g.gain.value=0;
           osc.connect(g).connect(ctx.destination);
-          osc.start();
-          osc.stop(ctx.currentTime + 0.01);
+          const cleanup=()=>{try{osc.disconnect();}catch(_){}try{g.disconnect();}catch(_){}};
+          osc.onended=cleanup;
+          try{osc.start();osc.stop(ctx.currentTime+0.01);}catch(_){cleanup();}
         }catch(_){}
-        await ctx.resume();
+        // A blocked resume can remain pending indefinitely. Leave the enable
+        // overlay available for a new intentional user gesture.
+        await Promise.race([resume,new Promise(resolve=>{timeout=setTimeout(resolve,3000);})]);
       }
-
-      audioEnabled = (ctx.state === "running");
+      audioEnabled=(ctx.state==="running");
       showEnableOverlay(!audioEnabled);
       return audioEnabled;
     }catch(_){
-      audioEnabled = false;
+      audioEnabled=false;
       showEnableOverlay(true);
       return false;
-    }
+    }finally{clearTimeout(timeout);}
   }
 
   audioEnabled = (ctx.state === "running");
@@ -471,7 +488,7 @@ function initUiPrefs(){
   try{
     ctx.addEventListener("statechange", () => {
       audioEnabled = (ctx.state === "running");
-      if(!audioEnabled) showEnableOverlay(true);
+      showEnableOverlay(!audioEnabled);
     });
   }catch(_){}
   initUiPrefs();
@@ -635,6 +652,7 @@ function setStatus(msg, isErr=false){
   }
 
   function stopSound(soundId, fadeMs = stopFadeMs){
+    cancelPendingSound(soundId);
     const set = playing.get(soundId);
     if(!set || !set.size) return;
     const f = Math.max(0, Number(fadeMs || 0));
@@ -663,38 +681,41 @@ function setStatus(msg, isErr=false){
     }
   }
 
-  function stopAll(fadeMs = stopFadeMs){
-    const f = Math.max(0, Number(fadeMs || 0));
-    if(f <= 0){
-      const activeIds = [...playing.keys()];
-      for(const [, set] of playing.entries()){
-        for(const inst of Array.from(set)){
-          try{ inst.src.stop(0); }catch(_){ }
-        }
-      }
-      playing.clear();
-      activeIds.forEach((soundId) => syncPadPlaybackState(soundId));
-      return;
+  let playbackGeneration=0;
+  const pendingBySound=new Map();
+  function cancelPendingSound(id){
+    for(const token of pendingBySound.get(id)||[]){
+      if(!token.canceled){token.canceled=true;audioStats.canceledPending++;}
     }
-
-    const t0 = ctx.currentTime;
-    const dur = Math.min(5000, f) / 1000;
-    for(const [, set] of playing.entries()){
-      for(const inst of Array.from(set)){
-        try{
-          const g = inst.gain.gain;
-          g.cancelScheduledValues(t0);
-          g.setValueAtTime(g.value, t0);
-          g.linearRampToValueAtTime(0, t0 + dur);
-          inst.src.stop(t0 + dur + 0.015);
-        }catch(_){
-          try{ inst.src.stop(0); }catch(__){}
-        }
-      }
+    const entry=soundCache.get(id);
+    if(entry?.loading&&!entry.preloadOwner)cancelDecodeEntry(id,entry);
+  }
+  function stopAll(){
+    // Emergency stop always bypasses the ordinary per-pad fade.
+    playbackGeneration++;
+    for(const id of pendingBySound.keys())cancelPendingSound(id);
+    for(const [id,entry] of soundCache){
+      if(entry.loading&&!entry.preloadOwner)cancelDecodeEntry(id,entry);
+    }
+    const activeIds=[...playing.keys()];
+    // Count/stop the real nodes, including ones already fading or awaiting ended.
+    for(const inst of activeAudioNodes){
+      try{inst.src.stop(0);}catch(_){}
+    }
+    playing.clear();
+    activeIds.forEach(syncPadPlaybackState);
+    // Generic iframe embeds have no verified stop/acknowledgment integration.
+    // Never unload them or claim that all music stopped.
+    if(els.embedFrameWrap?.querySelector("iframe")){
+      const notice=document.getElementById("sbExternalStopStatus");
+      if(notice)notice.hidden=false;
     }
   }
-
-  els.stopAll.addEventListener("click", () => stopAll(stopFadeMs));
+  els.stopAll.addEventListener("click", stopAll);
+  document.getElementById("sbExternalStopVerified")?.addEventListener("click",()=>{
+    const notice=document.getElementById("sbExternalStopStatus");
+    if(notice&&confirm("Have you checked the embedded player's own controls and verified its playback is stopped?"))notice.hidden=true;
+  });
 
   // ---- IndexedDB cache ----
   const DB_NAME = "omjn_" + OMJN.appScope + "_soundboard";
@@ -713,35 +734,31 @@ function setStatus(msg, isErr=false){
     });
   }
 
-  async function idbGet(id){
-    const db = await openDB();
-    return new Promise((resolve) => {
-      const tx = db.transaction(STORE, "readonly");
-      const st = tx.objectStore(STORE);
-      const rq = st.get(id);
-      rq.onsuccess = () => resolve(rq.result || null);
-      rq.onerror = () => resolve(null);
+  async function cacheTransaction(mode,operation){
+    const db=await openDB();
+    return new Promise((resolve,reject)=>{
+      let tx,request;
+      try{
+        tx=db.transaction(STORE,mode);request=operation(tx.objectStore(STORE));
+        tx.oncomplete=()=>{db.close();resolve(request.result);};
+        tx.onabort=()=>{db.close();reject(tx.error||Error("Audio cache transaction aborted."));};
+      }catch(error){db.close();reject(error);}
     });
   }
-
-  async function idbPut(rec){
-    const db = await openDB();
-    return new Promise((resolve) => {
-      const tx = db.transaction(STORE, "readwrite");
-      tx.objectStore(STORE).put(rec);
-      tx.oncomplete = () => resolve(true);
-      tx.onerror = () => resolve(false);
-    });
+  async function idbGet(id){return (await cacheTransaction("readonly",store=>store.get(id)))||null;}
+  async function idbPut(rec){await cacheTransaction("readwrite",store=>store.put(rec));return true;}
+  async function audioHash(bytes){
+    if(!globalThis.crypto?.subtle)throw Error("Cache integrity requires a secure context.");
+    return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),x=>x.toString(16).padStart(2,"0")).join("");
   }
-
-  async function idbDelete(id){
-    const db = await openDB();
-    return new Promise((resolve) => {
-      const tx = db.transaction(STORE, "readwrite");
-      tx.objectStore(STORE).delete(id);
-      tx.oncomplete = () => resolve(true);
-      tx.onerror = () => resolve(false);
-    });
+  const AUDIO_CACHE_LIMIT=48*1024*1024;
+  function soundIdentity(sound){return JSON.stringify([sound.id,sound.modifiedTime||"",sound.sourceKey||"drive:"+sound.id]);}
+  async function audioCacheKey(sound){return OMJN.scopedKey("soundboard.audio.v2."+await audioHash(new TextEncoder().encode(soundIdentity(sound))));}
+  async function verifiedAudioBytes(rec,sound){
+    if(!(rec?.blob instanceof Blob)||!rec.blob.size||rec.blob.size>AUDIO_CACHE_LIMIT||rec.identity!==soundIdentity(sound)||typeof rec.sha256!=="string")throw Error("Audio cache metadata invalid.");
+    const bytes=await rec.blob.arrayBuffer();
+    if(await audioHash(bytes)!==rec.sha256)throw Error("Audio cache digest mismatch.");
+    return bytes;
   }
 
   // ---- Drive API helpers ----
@@ -757,14 +774,29 @@ function setStatus(msg, isErr=false){
     return t; // fallback
   }
 
-  async function driveList(apiKey, parentId){
-    const q = encodeURIComponent(`'${parentId}' in parents and trashed=false`);
-    const fields = encodeURIComponent("files(id,name,mimeType,modifiedTime,size)");
-    const url = `https://www.googleapis.com/drive/v3/files?q=${q}&fields=${fields}&orderBy=name&pageSize=1000&key=${encodeURIComponent(apiKey)}`;
-    const r = await fetch(url);
-    if(!r.ok) throw new Error(`Drive list failed (${r.status})`);
-    const j = await r.json();
-    return Array.isArray(j.files) ? j.files : [];
+  // Bound scans and reject incomplete inventories rather than treating them as authoritative.
+  const DRIVE_ENTRY_LIMIT=10000,DRIVE_PAGE_LIMIT=100;
+  async function driveList(apiKey,parentId,signal,budget){
+    const q=encodeURIComponent(`'${parentId}' in parents and trashed=false`);
+    const fields=encodeURIComponent("nextPageToken,incompleteSearch,files(id,name,mimeType,modifiedTime,size)");
+    const base=`https://www.googleapis.com/drive/v3/files?q=${q}&fields=${fields}&orderBy=name&pageSize=1000&key=${encodeURIComponent(apiKey)}`;
+    const files=new Map(),tokens=new Set();
+    let token="";
+    for(let page=0;page<DRIVE_PAGE_LIMIT;page++){
+      const r=await fetch(base+(token?"&pageToken="+encodeURIComponent(token):""),{signal});
+      if(!r.ok)throw Error(`Drive list failed (${r.status})`);
+      const j=await r.json();
+      if(!Array.isArray(j.files)||j.incompleteSearch)throw Error("Drive listing incomplete.");
+      for(const f of j.files){
+        if(++budget.entries>DRIVE_ENTRY_LIMIT)throw Error("Drive listing exceeds safe entry limit.");
+        if(!f||typeof f.id!=="string"||!f.id)throw Error("Invalid Drive file identity.");
+        files.set(f.id,f);
+      }
+      if(!j.nextPageToken)return [...files.values()];
+      if(typeof j.nextPageToken!=="string"||tokens.has(j.nextPageToken))throw Error("Invalid or repeated Drive page token.");
+      token=j.nextPageToken;tokens.add(token);
+    }
+    throw Error("Drive listing exceeds safe page limit.");
   }
 
   function isFolder(f){
@@ -843,15 +875,8 @@ function setStatus(msg, isErr=false){
     renderCategories();
   }
 
-  function pruneFavRecents(){
-    // Drop IDs that no longer exist (deleted/renamed/manifest changed)
-    if(!soundById || !soundById.size) return;
-    const exists = (id) => soundById.has(id);
-    const nextFav = favList.filter(exists);
-    const nextRec = recents.filter(exists);
-    if(nextFav.length !== favList.length){ favList = nextFav; saveFavList(); }
-    if(nextRec.length !== recents.length){ recents = nextRec; saveRecents(); }
-  }
+  // Filter unavailable favorites/recents for display only. Catalog replacement,
+  // partial scans and source switches never delete user preference identities.
 
   function getFavSounds(){
     return favList.map(id => soundById.get(id)).filter(Boolean);
@@ -878,8 +903,37 @@ function setStatus(msg, isErr=false){
   let snapshot = loadJson(SNAPSHOT_KEY, {});
   if(!snapshot || typeof snapshot !== "object") snapshot = {};
 
+  const MODE_KEY=OMJN.scopedKey("soundboard.hotkeyMode.v1");
+  const BINDING_KEY=OMJN.scopedKey("soundboard.fixedSources.v1");
+  let hotkeyMode=localStorage.getItem(MODE_KEY);
+  if(hotkeyMode!=="manual"&&hotkeyMode!=="learned"){
+    // Existing learning/pinning configuration keeps its legacy mode.
+    hotkeyMode=[USAGE_KEY,PINS_KEY,FREEZE_KEY,SNAPSHOT_KEY].some(k=>localStorage.getItem(k)!==null)?"learned":"manual";
+    try{localStorage.setItem(MODE_KEY,hotkeyMode);}catch(_){}
+  }
+  const savedBindings=loadJson(BINDING_KEY,{});
+  let fixedSources={pins:{...(savedBindings?.pins||{})},snapshot:{...(savedBindings?.snapshot||{})}};
+  let snapshotKnown=localStorage.getItem(SNAPSHOT_KEY)!==null;
+  let catalogCanLearn=false;
   let hotkeyAssign = {};   // key -> soundId
-  let hotkeyBySound = {};  // soundId -> key
+  let hotkeyBySound = Object.create(null);
+  let reservedHotkeys={};
+  const modeControl=document.getElementById("sbLearnedHotkeys");
+  if(modeControl){
+    modeControl.checked=hotkeyMode==="learned";
+    modeControl.addEventListener("change",()=>{
+      hotkeyMode=modeControl.checked?"learned":"manual";
+      try{localStorage.setItem(MODE_KEY,hotkeyMode);}catch(_){}
+      computeHotkeys();renderPads();
+    });
+  }
+  document.getElementById("sbReleaseMissingPins")?.addEventListener("click",()=>{
+    const missing=HOTKEY_KEYS.filter(k=>pinned[k]&&!bindingAvailable("pins",k,pinned[k]));
+    if(!missing.length||!confirm("Release unavailable manual pins "+missing.join(", ")+"?"))return;
+    for(const k of missing){delete pinned[k];delete fixedSources.pins[k];}
+    saveJson(PINS_KEY,pinned);saveJson(BINDING_KEY,fixedSources);
+    computeHotkeys();renderPads();
+  });
 
   if(els.freezeHotkeys){
     els.freezeHotkeys.checked = !!freezeHotkeys;
@@ -909,104 +963,122 @@ function setStatus(msg, isErr=false){
     const next = decayedScore(rec, now) + 1;
     usage[soundId] = { score: next, ts: now };
     saveJson(USAGE_KEY, usage);
-    if(!freezeHotkeys){
+    if(hotkeyMode==="learned"&&!freezeHotkeys){
       computeHotkeys();
     }
   }
 
+  const UNKNOWN_LOCAL_BINDING="unverified-local";
+  function fixedSourceFor(sound){
+    if(!sound)return UNKNOWN_LOCAL_BINDING;
+    const key=String(sound.sourceKey||"");
+    // Never persist a URL, API key, or an unverified local identity.
+    return /^local:[a-f0-9]{64}$/.test(key)||key==="drive:"+sound.id?key:UNKNOWN_LOCAL_BINDING;
+  }
+  function bindingAvailable(kind,key,id){
+    const sound=soundById.get(id);
+    if(!sound)return false;
+    const source=fixedSources[kind][key];
+    if(source)return source!==UNKNOWN_LOCAL_BINDING&&source===fixedSourceFor(sound);
+    // Legacy Drive IDs are stable. Legacy local IDs encode array positions,
+    // so even a previously cached catalog cannot prove which file was pinned.
+    return !/^local_\d+_\d+$/.test(id)&&fixedSourceFor(sound)==="drive:"+id;
+  }
   function getPinnedKeyForSound(soundId){
     for(const k of HOTKEY_KEYS){
-      if(pinned[k] === soundId) return k;
+      if(pinned[k] === soundId&&bindingAvailable("pins",k,soundId)) return k;
     }
     return "";
   }
-
-  function setPinnedKey(slotKey, soundId){
-    // Enforce uniqueness: a sound can only be pinned to one key
-    if(soundId){
-      for(const k of HOTKEY_KEYS){
-        if(pinned[k] === soundId) delete pinned[k];
+  function reserveLegacyLocalBindings(){
+    let changed=false;
+    for(const [kind,map] of [["pins",pinned],["snapshot",snapshot]])for(const key of HOTKEY_KEYS){
+      if(!fixedSources[kind][key]&&/^local_\d+_\d+$/.test(map[key]||"")){
+        fixedSources[kind][key]=UNKNOWN_LOCAL_BINDING;changed=true;
       }
     }
-
-    if(slotKey && soundId){
-      pinned[slotKey] = soundId;
-    }else if(slotKey){
-      delete pinned[slotKey];
-    }
-
-    saveJson(PINS_KEY, pinned);
-    computeHotkeys();
-    renderPads();
+    if(changed)saveJson(BINDING_KEY,fixedSources);
   }
-
+  function setPinnedKey(slotKey, soundId){
+    if(!HOTKEY_KEYS.includes(slotKey))return false;
+    if(soundId){
+      const existing=pinned[slotKey];
+      const frozen=hotkeyMode==="learned"&&freezeHotkeys&&snapshotKnown?snapshot[slotKey]:null;
+      if((existing&&existing!==soundId)||(frozen&&frozen!==soundId)){
+        const message="Hotkey "+slotKey+" is already reserved. Release its pin or unfreeze hotkeys before assigning another sound.";
+        setStatus(message,true);if(els.resultMeta)els.resultMeta.textContent=message;
+        return false;
+      }
+      const sound=soundById.get(soundId);
+      if(!sound)return false;
+      const source=fixedSourceFor(sound);
+      if(source===UNKNOWN_LOCAL_BINDING){const message="Cannot pin a sound with an unverified local source.";setStatus(message,true);if(els.resultMeta)els.resultMeta.textContent=message;return false;}
+      for(const k of HOTKEY_KEYS){
+        if(pinned[k]===soundId){delete pinned[k];delete fixedSources.pins[k];}
+      }
+      pinned[slotKey]=soundId;fixedSources.pins[slotKey]=source;
+    }else{
+      delete pinned[slotKey];delete fixedSources.pins[slotKey];
+    }
+    saveJson(PINS_KEY,pinned);saveJson(BINDING_KEY,fixedSources);
+    computeHotkeys();renderPads();return true;
+  }
   function computeHotkeys(opts={}){
-    const now = Date.now();
-    const all = Array.from(soundById.values());
-    const ranked = all
-      .map(s => ({ id: s.id, score: decayedScore(usage[s.id], now), name: String(s._displayName || s.name || "") }))
-      .sort((a,b) => (b.score - a.score) || a.name.localeCompare(b.name))
-      .map(x => x.id);
-
-    const used = new Set();
-    const out = {};
-
-    // 1) pins first
+    const now=Date.now(),used=new Set(),out={},reserved={};
+    const ranked=Array.from(soundById.values())
+      .map(s=>({id:s.id,score:decayedScore(usage[s.id],now),name:String(s._displayName||s.name||"")}))
+      .sort((a,b)=>(b.score-a.score)||a.name.localeCompare(b.name)).map(x=>x.id);
     for(const key of HOTKEY_KEYS){
-      const id = pinned[key];
-      if(id && soundById.has(id) && !used.has(id)){
-        out[key] = id;
-        used.add(id);
-      }
+      const id=pinned[key];
+      if(!id)continue;
+      if(bindingAvailable("pins",key,id)&&!used.has(id)){out[key]=id;used.add(id);}
+      else reserved[key]="pin";
     }
-
-    // 2) frozen snapshot next
-    const hasSnapshot = snapshot && Object.keys(snapshot).length > 0;
-    const snap = (freezeHotkeys && hasSnapshot && !opts.updateSnapshot) ? snapshot : null;
-
-    let idx = 0;
-    const nextRanked = () => {
-      while(idx < ranked.length){
-        const id = ranked[idx++];
-        if(!id) continue;
-        if(used.has(id)) continue;
-        return id;
-      }
-      return null;
-    };
-
+    const learned=hotkeyMode==="learned";
+    const capture=learned&&freezeHotkeys&&catalogCanLearn&&(opts.updateSnapshot||!snapshotKnown);
+    const useSnapshot=learned&&freezeHotkeys&&snapshotKnown&&!capture;
     for(const key of HOTKEY_KEYS){
-      if(out[key]) continue;
-      let candidate = snap ? snap[key] : null;
-      if(candidate && soundById.has(candidate) && !used.has(candidate)){
-        out[key] = candidate;
-        used.add(candidate);
-        continue;
+      if(out[key]||reserved[key])continue;
+      if(useSnapshot){
+        const id=snapshot[key];
+        if(id&&bindingAvailable("snapshot",key,id)&&!used.has(id)){out[key]=id;used.add(id);}
+        else if(id)reserved[key]="frozen";
+        continue; // Frozen empty or unavailable slots never receive a fallback.
       }
-      const pick = nextRanked();
-      if(pick){
-        out[key] = pick;
-        used.add(pick);
-      }
+      if(!learned||!catalogCanLearn)continue;
+      const id=ranked.find(id=>!used.has(id)&&fixedSourceFor(soundById.get(id))!==UNKNOWN_LOCAL_BINDING);
+      if(id){out[key]=id;used.add(id);}
     }
-
-    hotkeyAssign = out;
-    hotkeyBySound = {};
-    for(const key of HOTKEY_KEYS){
-      const id = out[key];
-      if(id) hotkeyBySound[id] = key;
+    hotkeyAssign=out;reservedHotkeys=reserved;hotkeyBySound=Object.create(null);
+    for(const key of HOTKEY_KEYS)if(out[key])hotkeyBySound[out[key]]=key;
+    if(capture){
+      // Do not destroy an unavailable manual pin or its provenance.
+      snapshot={...out};fixedSources.snapshot={};snapshotKnown=true;
+      for(const [key,id] of Object.entries(out))fixedSources.snapshot[key]=fixedSourceFor(soundById.get(id));
+      saveJson(SNAPSHOT_KEY,snapshot);saveJson(BINDING_KEY,fixedSources);
     }
-
-    if(freezeHotkeys && (opts.updateSnapshot || !hasSnapshot)){
-      snapshot = { ...out };
-      saveJson(SNAPSHOT_KEY, snapshot);
+    const notice=document.getElementById("sbHotkeyStatus");
+    if(notice)notice.textContent=(learned?"Learned mode":"Manual mode")+
+      (Object.keys(reserved).length?" • Reserved unavailable keys: "+Object.keys(reserved).join(", "):"")+
+      (learned&&!catalogCanLearn&&!useSnapshot?" • Automatic assignments suspended until a complete catalog is available.":"");
+    const release=document.getElementById("sbReleaseMissingPins");
+    if(release)release.disabled=!HOTKEY_KEYS.some(k=>pinned[k]&&!bindingAvailable("pins",k,pinned[k]));
+    // Keep mounted hints consistent with the effective routing after usage changes.
+    for(const pad of els.pads?.querySelectorAll(".sbPad")||[]){
+      const key=hotkeyBySound[pad.dataset.soundId]||"";
+      let hint=pad.querySelector(".sbHotkey");
+      if(!key){hint?.remove();continue;}
+      if(!hint){hint=document.createElement("div");hint.className="sbHotkey";pad.querySelector(".sbPadTop")?.appendChild(hint);}
+      hint.textContent=key;hint.title="Assigned hotkey";
     }
   }
 
   // ---- Search / filter state ----
   let searchQuery = "";
   let selectedIdx = -1;
-  let lastRendered = []; // sound objects in current view order
+  let lastRendered = []; // all matching sound objects, not just mounted pads
+  const PAD_PAGE_SIZE=200;
+  let padPage=0,padViewKey="";
 
   // Normalization helpers (fast fuzzy search)
   const HAS_UNICODE = (() => {
@@ -1086,8 +1158,10 @@ function setStatus(msg, isErr=false){
     return out;
   }
 
-  function indexSounds(){
-    soundById = new Map();
+  function indexSounds({partial=false,authoritative=!partial}={}){
+    catalogCanLearn=authoritative;
+    reserveLegacyLocalBindings();
+    soundById = new Map();padPage=0;padViewKey="";
     for(const c of categories){
       for(const s of c.sounds){
         s._catLabel = c.label;
@@ -1099,7 +1173,12 @@ function setStatus(msg, isErr=false){
         soundById.set(s.id, s);
       }
     }
-    pruneFavRecents();
+    for(const [id,entry] of soundCache){const sound=soundById.get(id);if(!sound||entry.identity!==soundIdentity(sound))cancelDecodeEntry(id,entry);}
+    // Cancel requests for absent/replaced identities, including requests waiting for audio activation.
+    for(const [id,tokens] of pendingBySound){
+      const sound=soundById.get(id);
+      for(const token of tokens)if(!token.canceled&&(!sound||token.identity!==soundIdentity(sound))){token.canceled=true;audioStats.canceledPending++;}
+    }
     computeHotkeys();
   }
 
@@ -1160,6 +1239,23 @@ function setStatus(msg, isErr=false){
     return categories.find(c => c.id === activeCategoryId)?.sounds || [];
   }
 
+  function updatePadPages(total){
+    const nav=document.getElementById("sbPadPages");if(!nav)return;
+    const pages=Math.max(1,Math.ceil(total/PAD_PAGE_SIZE));
+    nav.hidden=pages<=1;nav.style.display=pages<=1?"none":"flex";
+    document.getElementById("sbPadPagePrev").disabled=padPage<=0;
+    document.getElementById("sbPadPageNext").disabled=padPage>=pages-1;
+    document.getElementById("sbPadPageLabel").textContent=`Showing ${total?padPage*PAD_PAGE_SIZE+1:0}–${Math.min(total,(padPage+1)*PAD_PAGE_SIZE)} of ${total}`;
+  }
+  function changePadPage(delta){
+    flushSearchRender();
+    const next=Math.max(0,Math.min(Math.ceil(lastRendered.length/PAD_PAGE_SIZE)-1,padPage+delta));
+    if(next===padPage)return;
+    padPage=next;selectedIdx=searchQuery.trim()?padPage*PAD_PAGE_SIZE:-1;
+    renderPads();els.pads.scrollTop=0;
+  }
+  document.getElementById("sbPadPagePrev")?.addEventListener("click",()=>changePadPage(-1));
+  document.getElementById("sbPadPageNext")?.addEventListener("click",()=>changePadPage(1));
   function renderPads(){
     els.pads.innerHTML = "";
     const q = String(searchQuery || "").trim();
@@ -1193,14 +1289,20 @@ function setStatus(msg, isErr=false){
       soundsToShow = baseSounds;
       els.padsTitle.textContent = scopeLabel;
       if(els.resultMeta){
-        els.resultMeta.textContent = "Tip: type anywhere to search • Up/Down selects • Enter toggles • 1–9/0 triggers your Learning Hotkeys (when not typing).";
+        els.resultMeta.textContent = "Tip: type anywhere to search • Up/Down selects • Enter toggles • 1–9/0 triggers assigned hotkeys (when not typing).";
       }
     }
 
     lastRendered = soundsToShow;
+    const viewKey=JSON.stringify([activeCategoryId,qNorm]);
+    if(viewKey!==padViewKey){padPage=0;padViewKey=viewKey;}
     if(selectedIdx >= lastRendered.length){
-      selectedIdx = qNorm ? 0 : -1;
+      selectedIdx = qNorm&&lastRendered.length ? 0 : -1;
     }
+    padPage=Math.max(0,Math.min(padPage,Math.ceil(lastRendered.length/PAD_PAGE_SIZE)-1));
+    if(selectedIdx>=0)padPage=Math.floor(selectedIdx/PAD_PAGE_SIZE);
+    const pageStart=padPage*PAD_PAGE_SIZE,pageEnd=Math.min(soundsToShow.length,pageStart+PAD_PAGE_SIZE);
+    updatePadPages(soundsToShow.length);
 
     if(!soundsToShow.length){
       const empty = document.createElement("div");
@@ -1212,7 +1314,8 @@ function setStatus(msg, isErr=false){
       return;
     }
 
-    for(let i=0; i<soundsToShow.length; i++){
+    const fragment=document.createDocumentFragment();
+    for(let i=pageStart; i<pageEnd; i++){
       const s = soundsToShow[i];
       const wrap = document.createElement("div");
       wrap.className = "sbPadWrap" + (i === selectedIdx ? " selected" : "");
@@ -1239,7 +1342,7 @@ function setStatus(msg, isErr=false){
           <div class="sbPadNameWrap">
             <div class="sbPadName">${nameHtml}</div>
           </div>
-          ${hk ? `<div class="sbHotkey" title="Learning hotkey">${escapeHtml(hk)}</div>` : ""}
+          ${hk ? `<div class="sbHotkey" title="Assigned hotkey">${escapeHtml(hk)}</div>` : ""}
         </div>
         <div class="sbPadMeta">
           ${showCatPill ? `<div class="sbPill">${escapeHtml(s._catLabel || "")}</div>` : ""}
@@ -1304,7 +1407,7 @@ function setStatus(msg, isErr=false){
         if(!next){
           if(prev) setPinnedKey(prev, null);
         }else{
-          setPinnedKey(next, s.id);
+          if(!setPinnedKey(next, s.id))pinSelect.value=prev||"";
         }
       });
       // prevent pad click when interacting
@@ -1346,28 +1449,34 @@ function setStatus(msg, isErr=false){
 
       wrap.appendChild(pad);
       wrap.appendChild(controls);
-      els.pads.appendChild(wrap);
+      fragment.appendChild(wrap);
     }
-
+    els.pads.appendChild(fragment);
+    for(let i=pageStart;i<pageEnd;i++)updateLoadLabel(soundsToShow[i].id);
     updateSelected(false);
   }
 
   function updateSelected(doScroll){
-    const wraps = [...document.querySelectorAll(".sbPadWrap")];
-    wraps.forEach((w, idx) => w.classList.toggle("selected", idx === selectedIdx));
+    const wraps = [...els.pads.querySelectorAll(".sbPadWrap")];
+    const localIdx=selectedIdx-padPage*PAD_PAGE_SIZE;
+    wraps.forEach((w, idx) => w.classList.toggle("selected", idx === localIdx));
     if(doScroll){
-      const sel = wraps[selectedIdx];
+      const sel = wraps[localIdx];
       if(sel) sel.scrollIntoView({ block:"nearest", behavior:"smooth" });
     }
   }
 
   function clampSelected(delta){
+    flushSearchRender();
     if(!lastRendered.length) return;
-    selectedIdx = Math.max(0, Math.min(lastRendered.length - 1, selectedIdx + delta));
+    const start=selectedIdx<0?padPage*PAD_PAGE_SIZE-1:selectedIdx;
+    selectedIdx = Math.max(0, Math.min(lastRendered.length - 1, start + delta));
+    if(Math.floor(selectedIdx/PAD_PAGE_SIZE)!==padPage)renderPads();
     updateSelected(true);
   }
 
   function playSelected(){
+    flushSearchRender();
     const s = lastRendered[selectedIdx];
     if(s) playSound(s);
   }
@@ -1399,73 +1508,134 @@ function setStatus(msg, isErr=false){
   }
 
   // ---- Playback ----
-  async function ensureDecoded(sound){
-    let entry = soundCache.get(sound.id);
-    if(entry?.buffer) return entry.buffer;
-    if(entry?.loading && entry?.promise) return entry.promise;
-
-    entry = { meta: sound, buffer:null, loading:true, promise:null };
-    soundCache.set(sound.id, entry);
-    updateLoadLabel(sound.id);
-
-    entry.promise = (async () => {
-      try{
-        // IndexedDB hit?
-        const cached = await idbGet(sound.id);
-        let blob = cached?.blob || null;
-        const same = cached && cached.modifiedTime === sound.modifiedTime;
-        let usedCachedBlob = !!(blob && same);
-
-        async function fetchFreshBlob(){
-          if(!sound.downloadUrl) throw new Error("Missing sound file URL.");
-          const r = await fetch(sound.downloadUrl);
-          if(!r.ok) throw new Error(`Download failed (${r.status})`);
-          const freshBlob = await r.blob();
-          if(!freshBlob || !freshBlob.size) throw new Error("Downloaded audio file was empty.");
-          await idbPut({ id:sound.id, name:sound.name, modifiedTime:sound.modifiedTime, mimeType:sound.mimeType, blob:freshBlob });
-          return freshBlob;
-        }
-
-        async function decodeBlob(sourceBlob){
-          const ab = await sourceBlob.arrayBuffer();
-          return ctx.decodeAudioData(ab.slice(0));
-        }
-
-        if(!blob || !same){
-          blob = await fetchFreshBlob();
-          usedCachedBlob = false;
-        }
-
-        let buf;
-        try{
-          buf = await decodeBlob(blob);
-        }catch(decodeErr){
-          if(!usedCachedBlob) throw decodeErr;
-          await idbDelete(sound.id);
-          blob = await fetchFreshBlob();
-          buf = await decodeBlob(blob);
-        }
-        entry.buffer = buf;
-        return buf;
-      }catch(err){
-        soundCache.delete(sound.id);
-        throw err;
-      }finally{
-        entry.loading = false;
-        entry.promise = null;
-        if(soundCache.get(sound.id) === entry){
-          soundCache.set(sound.id, entry);
-        }
-        updateLoadLabel(sound.id);
+  const MAX_DECODE_JOBS=4,MAX_DECODE_QUEUE=64;
+  let activeDecodeJobs=0;
+  const decodeQueue=[];
+  const abortError=()=>new DOMException("Audio load canceled.","AbortError");
+  function cancelDecodeEntry(id,entry){
+    entry.controller?.abort();
+    if(soundCache.get(id)===entry){soundCache.delete(id);updateLoadLabel(id);}
+  }
+  async function withDecodeSlot(work,signal){
+    if(signal.aborted)throw abortError();
+    if(activeDecodeJobs>=MAX_DECODE_JOBS){
+      if(decodeQueue.length>=MAX_DECODE_QUEUE)throw Error("Audio loading queue full; try again.");
+      await new Promise((resolve,reject)=>{
+        const grant=()=>{signal.removeEventListener("abort",cancel);resolve();};
+        const cancel=()=>{const i=decodeQueue.indexOf(grant);if(i>=0){decodeQueue.splice(i,1);reject(abortError());}};
+        decodeQueue.push(grant);audioStats.peakQueued=Math.max(audioStats.peakQueued,decodeQueue.length);signal.addEventListener("abort",cancel,{once:true});
+      });
+    }else activeDecodeJobs++;
+    audioStats.peakDecode=Math.max(audioStats.peakDecode,activeDecodeJobs);
+    try{if(signal.aborted)throw abortError();return await work();}
+    finally{
+      const next=decodeQueue.shift();
+      if(next)next();else activeDecodeJobs--;
+    }
+  }
+  async function downloadAudio(sound,signal){
+    const controller=new AbortController(),abort=()=>controller.abort();
+    if(signal.aborted)throw abortError();
+    signal.addEventListener("abort",abort,{once:true});
+    const timeout=setTimeout(abort,30000);
+    try{
+      const response=await fetch(sound.downloadUrl,{signal:controller.signal});
+      if(!response.ok)throw Error("Download failed ("+response.status+").");
+      return await boundedAudioBlob(response);
+    }finally{clearTimeout(timeout);signal.removeEventListener("abort",abort);}
+  }
+  async function boundedAudioBlob(response){
+    if(Number(response.headers.get("content-length")||0)>AUDIO_CACHE_LIMIT)throw Error("Audio file exceeds cache size limit.");
+    if(!response.body?.getReader){
+      const blob=await response.blob();
+      if(!blob.size||blob.size>AUDIO_CACHE_LIMIT)throw Error("Audio file size invalid.");
+      return blob;
+    }
+    const reader=response.body.getReader(),chunks=[];
+    let size=0;
+    try{
+      while(true){
+        const {done,value}=await reader.read();
+        if(done)break;
+        size+=value.byteLength;
+        if(size>AUDIO_CACHE_LIMIT)throw Error("Audio file exceeds cache size limit.");
+        chunks.push(value);
       }
+      if(!size)throw Error("Audio file size invalid.");
+      return new Blob(chunks,{type:response.headers.get("content-type")||""});
+    }catch(error){try{await reader.cancel();}catch(_){}throw error;}
+    finally{reader.releaseLock();}
+  }
+  async function ensureDecoded(sound,{preload=false}={}){
+    const identity=soundIdentity(sound);
+    let entry=soundCache.get(sound.id);
+    if(entry?.identity===identity&&entry.buffer&&!entry.legacy){soundCache.delete(sound.id);soundCache.set(sound.id,entry);return entry.buffer;}
+    if(entry?.identity===identity&&entry.loading&&entry.promise){if(preload)entry.preloadOwner=true;return entry.promise;}
+    if(entry?.loading)cancelDecodeEntry(sound.id,entry);
+    entry={meta:sound,identity,buffer:null,loading:true,promise:null,preloadOwner:preload,controller:new AbortController()};
+    soundCache.set(sound.id,entry);updateLoadLabel(sound.id);
+    entry.promise=(async()=>{
+      try{return await withDecodeSlot(async()=>{
+        const signal=entry.controller.signal;
+        const check=()=>{if(signal.aborted||soundCache.get(sound.id)!==entry)throw abortError();};
+        check();
+        let key=null,blob=null,buf=null,verifiedRecord=false;
+        try{key=await audioCacheKey(sound);}catch(_){}
+        if(key){
+          try{
+            const rec=await idbGet(key);
+            if(rec){verifiedRecord=true;buf=await ctx.decodeAudioData(await verifiedAudioBytes(rec,sound));}
+          }catch(_){/* Retain original bytes until validated replacement exists. */}
+        }
+        check();
+        if(!buf){
+          try{
+            if(!sound.downloadUrl)throw Error("No verified cached audio; reconnect and refresh the catalog.");
+            blob=await downloadAudio(sound,signal);
+            check();
+            buf=await ctx.decodeAudioData(await blob.arrayBuffer());
+          }catch(error){
+            check();
+            blob=null;
+            // Legacy bytes are compatibility fallback only, never a verified record.
+            // Do not bypass a failed integrity check on an existing scoped record.
+            if(verifiedRecord||!key||!sound.modifiedTime||!String(sound.sourceKey||"").startsWith("drive:"))throw error;
+            const old=await idbGet(sound.id);
+            if(old?.modifiedTime!==sound.modifiedTime||!(old.blob instanceof Blob)||!old.blob.size||old.blob.size>AUDIO_CACHE_LIMIT)throw error;
+            buf=await ctx.decodeAudioData(await old.blob.arrayBuffer());
+            entry.legacy=true;
+          }
+        }
+        check();
+        if(blob&&key){
+          try{const sha256=await audioHash(await blob.arrayBuffer());check();await idbPut({id:key,identity,modifiedTime:sound.modifiedTime,blob,sha256});}
+          catch(error){if(signal.aborted)throw error;noteCacheWriteFailure(error);console.warn("Audio decoded but could not be cached:",error);}
+        }
+        check();entry.buffer=buf;return buf;
+      },entry.controller.signal);}catch(error){
+        if(soundCache.get(sound.id)===entry)soundCache.delete(sound.id);
+        throw error;
+      }finally{entry.loading=false;entry.promise=null;trimDecodedCache();updateLoadLabel(sound.id);}
     })();
-
     return entry.promise;
   }
 
+  let pendingSoundPlays=0;
   async function playSound(sound){
+    if(pendingSoundPlays>=MAX_PENDING_PLAYS){setStatus("Too many pending audio requests; try again.",true);return;}
+    const token={canceled:false,identity:soundIdentity(sound)};
+    let tokens=pendingBySound.get(sound.id);
+    if(!tokens){tokens=new Set();pendingBySound.set(sound.id,tokens);}
+    tokens.add(token);pendingSoundPlays++;
+    audioStats.peakPending=Math.max(audioStats.peakPending,pendingSoundPlays);
+    try{return await playSoundInternal(sound,playbackGeneration,token);}
+    finally{pendingSoundPlays--;tokens.delete(token);if(!tokens.size&&pendingBySound.get(sound.id)===tokens)pendingBySound.delete(sound.id);}
+  }
+  async function playSoundInternal(sound,generation,token){
+    const canceled=()=>token.canceled||generation!==playbackGeneration;
     if(!audioEnabled || ctx.state !== "running"){
       const ready = await ensureAudioReady();
+      if(canceled())return;
       if(!ready){
         setStatus("Audio is blocked. Click Enable Audio, then try the pad again.", true);
         return;
@@ -1489,7 +1659,16 @@ function setStatus(msg, isErr=false){
         return;
       }
 
+      if(canceled())return;
+      if(soundIdentity(soundById.get(sound.id)||{})!==token.identity)throw Error("Sound changed; choose the current pad again.");
       const buffer = await ensureDecoded(sound);
+      if(canceled())return;
+      if(soundIdentity(soundById.get(sound.id)||{})!==soundIdentity(sound))throw Error("Sound changed during loading; choose the current pad again.");
+      // Multiple pending requests can resolve together; non-layered pads must not stack.
+      if(isSoundPlaying(sound.id)&&!isRepeatClickLayeringEnabled(sound.id))return;
+      const bytes=decodedBytes(buffer);
+      let activeBytes=0;for(const node of activeAudioNodes)activeBytes+=node.bytes;
+      if(activeAudioNodes.size>=MAX_ACTIVE_AUDIO_NODES||activeBytes+bytes>MAX_ACTIVE_AUDIO_BYTES)throw Error("Active audio resource limit reached; stop a sound and try again.");
       const src = ctx.createBufferSource();
       src.buffer = buffer;
 
@@ -1501,11 +1680,16 @@ function setStatus(msg, isErr=false){
 
       let set = playing.get(sound.id);
       if(!set){ set = new Set(); playing.set(sound.id, set); }
-      const inst = { src, gain };
-      set.add(inst);
+      const inst = { src, gain,bytes };
+      set.add(inst);activeAudioNodes.add(inst);
+      audioStats.peakActive=Math.max(audioStats.peakActive,activeAudioNodes.size);
+      audioStats.peakActiveBytes=Math.max(audioStats.peakActiveBytes,activeBytes+bytes);
       syncPadPlaybackState(sound.id);
 
       src.onended = () => {
+        src.onended=null;activeAudioNodes.delete(inst);
+        try{src.disconnect();}catch(_){}
+        try{gain.disconnect();}catch(_){}
         const set = playing.get(sound.id);
         if(set){
           set.delete(inst);
@@ -1516,13 +1700,14 @@ function setStatus(msg, isErr=false){
         syncPadPlaybackState(sound.id);
       };
 
-      src.start(0);
+      try{src.start(0);}catch(error){src.onended?.();throw error;}
 
       // Successful play => update Recents + Learning score
       recordRecent(sound.id);
       bumpUsage(sound.id);
-      setStatus(`Playing "${sound.name}".`, false);
+      setStatus(`Playing "${sound.name}".`+(soundCache.get(sound.id)?.legacy?" Legacy unverified audio fallback.":""), false);
     }catch(e){
+      if(canceled())return;
       console.error(e);
       const msg = e?.message ? ` ${e.message}` : "";
       setStatus(`Could not play "${sound.name}".${msg}`, true);
@@ -1531,12 +1716,15 @@ function setStatus(msg, isErr=false){
 
   // ---- Search + keyboard-first controls ----
   let searchDebounce = null;
+  function flushSearchRender(){
+    if(searchDebounce===null)return;
+    clearTimeout(searchDebounce);searchDebounce=null;
+    selectedIdx=String(searchQuery||"").trim()?0:-1;
+    renderPads();
+  }
   function scheduleSearchRender(){
-    if(searchDebounce) clearTimeout(searchDebounce);
-    searchDebounce = setTimeout(() => {
-      selectedIdx = String(searchQuery || "").trim() ? 0 : -1;
-      renderPads();
-    }, 90);
+    if(searchDebounce!==null)clearTimeout(searchDebounce);
+    searchDebounce=setTimeout(flushSearchRender,90);
   }
 
   if(els.search){
@@ -1610,11 +1798,14 @@ function setStatus(msg, isErr=false){
       return;
     }
 
+    // Search input already handled navigation and Enter; do not process it twice.
+    if(e.defaultPrevented)return;
+
     // ---- STOP HOTKEYS ----
     // SPACE = Stop All (panic stop) (always instant)
     if(!isTypingField && !isInteractiveControl && e.code === "Space"){
       e.preventDefault();
-      stopAll(0);
+      stopAll();
       return;
     }
 
@@ -1623,7 +1814,7 @@ function setStatus(msg, isErr=false){
       e.preventDefault();
       const sel = lastRendered[selectedIdx];
       if(sel) stopSound(sel.id, stopFadeMs);
-      else stopAll(stopFadeMs);
+      else stopAll();
       return;
     }
 
@@ -1654,6 +1845,7 @@ function setStatus(msg, isErr=false){
       if(HOTKEY_KEYS.includes(key)){
         const id = hotkeyAssign[key];
         const s = id ? soundById.get(id) : null;
+        if(reservedHotkeys[key]){e.preventDefault();setStatus("Hotkey "+key+" is reserved; its assigned sound is unavailable.",true);return;}
         if(s){
           e.preventDefault();
           playSound(s);
@@ -1686,26 +1878,135 @@ function setStatus(msg, isErr=false){
 
   
   // ---- Local manifest fallback ----
+  const CATALOG_KEY=OMJN.scopedKey("soundboard.catalog.v1.");
+  let catalogGeneration=0,catalogMode="none",offlineScanBusy=false;
+  function saveCatalog(source){
+    try{
+      const clean=categories.map(c=>({id:c.id,label:c.label,sounds:c.sounds.map(s=>({id:s.id,name:s.name,mimeType:s.mimeType,modifiedTime:s.modifiedTime,sourceKey:s.sourceKey}))}));
+      const count=clean.reduce((n,c)=>n+c.sounds.length,0),raw=JSON.stringify({version:1,at:Date.now(),source,categories:clean});
+      if(count<=4096&&raw.length<=512*1024)localStorage.setItem(CATALOG_KEY+source,raw);
+    }catch(error){noteCacheWriteFailure(error);}
+  }
+  function restoreCatalog(source,apiKey=""){
+    try{
+      const raw=localStorage.getItem(CATALOG_KEY+source);
+      if(!raw||raw.length>512*1024)return false;
+      const saved=JSON.parse(raw);
+      if(saved.version!==1||saved.source!==source||!Array.isArray(saved.categories)||saved.categories.length>512)return false;
+      let count=0;const ids=new Set(),isDrive=source.startsWith("drive:");
+      const valid=s=>typeof s==="string"&&s.length<=2048;
+      const restored=saved.categories.map(c=>{
+        if(!valid(c.id)||!valid(c.label)||!Array.isArray(c.sounds))throw Error("Invalid cached category");
+        return {id:c.id,label:c.label,sounds:c.sounds.map(s=>{
+          if(++count>4096||!valid(s.id)||!valid(s.name)||!valid(s.sourceKey)||!valid(s.modifiedTime)||ids.has(s.id))throw Error("Invalid cached sound");
+          if(isDrive?s.sourceKey!=="drive:"+s.id:!/^local:[a-f0-9]{64}$/.test(s.sourceKey))throw Error("Invalid cached source");
+          ids.add(s.id);return {...s,downloadUrl:isDrive&&apiKey?driveDownloadUrl(apiKey,s.id):""};
+        })};
+      });
+      reserveLegacyLocalBindings();
+      categories=restored;catalogGeneration++;catalogMode="cached";activeDriveFolder=isDrive?source.slice(6):"";
+      indexSounds({authoritative:false});activeCategoryId="__all";renderCategories();renderPads();
+      setStatus("Loaded cached catalog ("+count+" sounds). Check offline readiness; not all audio may be cached.",false);return true;
+    }catch(_){return false;}
+  }
+  async function inventoryAudioCache(){
+    const button=document.getElementById("sbCacheInventory"),output=document.getElementById("sbCacheInventoryStatus");
+    if(!button||!output||button.disabled)return;
+    button.disabled=true;output.textContent="Inspecting cache metadata; no deletion or network access…";
+    const generation=catalogGeneration;
+    try{
+      const current=new Set();
+      for(const sound of [...soundById.values()].slice(0,4096))current.add(await audioCacheKey(sound));
+      const db=await openDB(),summary=await new Promise((resolve,reject)=>{
+        const out={scoped:0,current:0,retained:0,bytes:0,unknown:0,other:0,truncated:false};
+        let scanned=0;
+        try{
+          const tx=db.transaction(STORE,"readonly"),req=tx.objectStore(STORE).openCursor();
+          req.onsuccess=()=>{
+            const c=req.result;if(!c)return;
+            if(scanned++>=8192){out.truncated=true;return;}
+            if(String(c.key).startsWith(OMJN.scopedKey("soundboard.audio.v2."))){
+              out.scoped++;if(current.has(c.key))out.current++;else out.retained++;
+              if(c.value?.blob instanceof Blob)out.bytes+=c.value.blob.size;else out.unknown++;
+            }else out.other++;
+            c.continue();
+          };
+          tx.oncomplete=()=>{db.close();resolve(out);};
+          tx.onabort=()=>{db.close();reject(tx.error||Error("Cache inventory aborted."));};
+        }catch(error){db.close();reject(error);}
+      });
+      if(generation!==catalogGeneration)throw Error("Catalog changed; run inventory again.");
+      let decoded=0,decodedCount=0;for(const entry of soundCache.values()){if(entry.buffer){decoded+=decodedBytes(entry.buffer);decodedCount++;}}
+      const mib=n=>(n/1048576).toFixed(2)+" MiB";
+      const active=activeAudioNodes.size,activeBytes=[...activeAudioNodes].reduce((n,node)=>n+node.bytes,0);
+      output.textContent="Scoped records: "+summary.scoped+" • Current catalog keys: "+summary.current+" • Retained noncurrent keys: "+summary.retained+
+        " • Stored payload: "+mib(summary.bytes)+" • Unknown payloads: "+summary.unknown+" • Other/legacy records (not attributed): "+summary.other+
+        " • Decoded cache: "+decodedCount+" buffers / "+mib(decoded)+" • Memory evictions: "+decodeEvictions+" • Active audio nodes: "+active+
+        " • Active accounted PCM: "+mib(activeBytes)+" / peak "+mib(audioStats.peakActiveBytes)+" • Peak active nodes: "+audioStats.peakActive+
+        " • Pending plays: "+pendingSoundPlays+" / peak "+audioStats.peakPending+" • Canceled requests: "+audioStats.canceledPending+
+        " • Decode jobs: "+activeDecodeJobs+" / peak "+audioStats.peakDecode+" • Queued decode jobs: "+decodeQueue.length+" / peak "+audioStats.peakQueued+
+        " • Superseded Drive refreshes: "+audioStats.supersededDrive+
+        " • Cache write failures this session: "+cacheWriteFailures+(lastCacheWriteError?" ("+lastCacheWriteError+")":"")+
+        (summary.truncated||soundById.size>4096?" • Partial inventory (scan limit reached).":"")+
+        ". Metadata only; use Check Offline Audio to verify bytes. No cache records changed or deleted.";
+    }catch(error){output.textContent="Cache inventory unavailable: "+String(error?.message||error);}
+    finally{button.disabled=false;}
+  }
+  document.getElementById("sbCacheInventory")?.addEventListener("click",()=>void inventoryAudioCache());
+
+  async function checkOfflineAudio(){
+    const button=document.getElementById("sbCheckOffline"),output=document.getElementById("sbOfflineStatus");
+    if(!button||!output||offlineScanBusy)return;
+    const generation=catalogGeneration,sounds=[...soundById.values()];
+    offlineScanBusy=true;button.disabled=true;output.textContent="Verifying cached bytes and audio decoding (no downloads)…";
+    let ready=0,missing=0,invalid=0,checked=0;
+    try{
+      for(const sound of sounds.slice(0,512)){
+        if(generation!==catalogGeneration)throw Error("Catalog changed; run check again.");
+        try{
+          const key=await audioCacheKey(sound),rec=await idbGet(key);
+          if(!rec)missing++;
+          else{await ctx.decodeAudioData(await verifiedAudioBytes(rec,sound));ready++;}
+        }catch(_){invalid++;}
+        checked++;
+      }
+      if(generation!==catalogGeneration)throw Error("Catalog changed; run check again.");
+      output.textContent="Catalog: "+catalogMode+" • Verified playable cache: "+ready+"/"+sounds.length+" • Missing: "+missing+" • Invalid/unavailable: "+invalid+(checked<sounds.length?" • Scan limited to 512 sounds.":"")+". No downloads or deletions. App shell and physical audio output not certified.";
+    }catch(error){output.textContent=error.message;}
+    finally{offlineScanBusy=false;button.disabled=false;}
+  }
+  document.getElementById("sbCheckOffline")?.addEventListener("click",()=>void checkOfflineAudio());
+
   async function loadLocalManifest(){
     try{
+      const requested=catalogGeneration;
       const r = await fetch("./soundboard_manifest.json", { cache: "no-cache" });
       if(!r.ok) return false;
       const j = await r.json();
       if(!j || !Array.isArray(j.categories)) return false;
 
-      categories = j.categories.map((c, ci) => ({
+      const next = j.categories.map((c, ci) => ({
         id: `local_${ci}`,
         label: c.label || `Category ${ci+1}`,
         sounds: Array.isArray(c.sounds) ? c.sounds.map((s, si) => ({
           id: `local_${ci}_${si}`,
           name: s.name || `Sound ${si+1}`,
           mimeType: s.mimeType || "",
-          modifiedTime: "local",
+          modifiedTime: String(s.modifiedTime||"local"),
           downloadUrl: s.url,
         })) : []
       })).filter(c => c.sounds.length);
+      for(const sound of next.flatMap(c=>c.sounds)){
+        const url=new URL(sound.downloadUrl,location.href).href;
+        try{sound.sourceKey="local:"+await audioHash(new TextEncoder().encode(url));}catch(_){sound.sourceKey="local:unverified:"+url;}
+      }
+      if(requested!==catalogGeneration)return false;
+      reserveLegacyLocalBindings();
+      categories=next;catalogGeneration++;catalogMode="online/local";activeDriveFolder="";
+      if(next.every(c=>c.sounds.every(s=>/^local:[a-f0-9]{64}$/.test(s.sourceKey))))saveCatalog("local");
 
-      indexSounds();
+      const expectsDrive=!!String(els.apiKey.value||"").trim()&&!!parseFolderId(els.folder.value)&&!(IS_LOCAL_SOUNDBOARD&&isBakedDriveConfig(els.apiKey.value,els.folder.value));
+      indexSounds({authoritative:!expectsDrive});
 
       activeCategoryId = "__all";
       renderCategories();
@@ -1718,7 +2019,7 @@ function setStatus(msg, isErr=false){
       if(els.preload.checked){
         preloadAllVisible();
       }
-      return total > 0;
+      return true; // A successful empty manifest is authoritative, not an offline failure.
     }catch(_){
       return false;
     }
@@ -1784,13 +2085,36 @@ const cfg = loadCfg();
   saveCfg(); // persist defaults locally so you don't have to re-enter them
 
 
-  els.apiKey.addEventListener("change", saveCfg);
-  els.folder.addEventListener("change", saveCfg);
+  // Configuration changes invalidate the old request and its download URLs.
+  // Already verified bytes and active playback are not deleted or interrupted.
+  let driveRefreshController=null,activeDriveFolder="";
+  let currentDriveKey=String(els.apiKey.value||"").trim(),currentDriveFolder=parseFolderId(els.folder.value);
+  function reconcileDriveConfig(){
+    const key=String(els.apiKey.value||"").trim(),folder=parseFolderId(els.folder.value);
+    if(key===currentDriveKey&&folder===currentDriveFolder)return;
+    currentDriveKey=key;currentDriveFolder=folder;
+    if(driveRefreshController){audioStats.supersededDrive++;driveRefreshController.abort();driveRefreshController=null;}
+    catalogGeneration++;preloadGeneration++;
+    for(const sound of soundById.values()){
+      if(!String(sound.sourceKey||"").startsWith("drive:"))continue;
+      sound.downloadUrl="";
+      const entry=soundCache.get(sound.id);
+      cancelPendingSound(sound.id);
+      if(entry?.loading&&soundCache.get(sound.id)===entry)cancelDecodeEntry(sound.id,entry);
+    }
+    if(activeDriveFolder)catalogMode="cached";
+    catalogCanLearn=false;computeHotkeys();
+    setStatus("Drive configuration changed; refresh to use the new credentials. Existing cached audio is retained.",false);
+  }
+  for(const field of [els.apiKey,els.folder]){
+    field.addEventListener("input",reconcileDriveConfig);
+    field.addEventListener("change",()=>{reconcileDriveConfig();saveCfg();});
+  }
   els.preload.addEventListener("change", saveCfg);
 
 // ---- Refresh sounds ----
 async function refreshFromDrive(){
-  saveCfg();
+  reconcileDriveConfig();saveCfg();
   const apiKey = String(els.apiKey.value||"").trim();
   const folderId = parseFolderId(els.folder.value);
   if(!apiKey || !folderId){
@@ -1802,11 +2126,19 @@ async function refreshFromDrive(){
     return;
   }
   setStatus("Loading sounds from Drive…", false);
+  if(driveRefreshController){audioStats.supersededDrive++;driveRefreshController.abort();}
+  const controller=new AbortController();driveRefreshController=controller;
+  const budget={entries:0},seenSounds=new Set();
+  const uniqueAudio=f=>{if(isFolder(f)||!isAudio(f)||seenSounds.has(f.id))return false;if(seenSounds.size>=4096)throw Error("Drive audio catalog exceeds safe 4096-sound limit.");seenSounds.add(f.id);return true;};
+  const requested=++catalogGeneration;let incomplete=false;
+  const isCurrent=()=>!controller.signal.aborted&&requested===catalogGeneration&&parseFolderId(els.folder.value)===folderId&&String(els.apiKey.value||"").trim()===apiKey;
   try{
-    const rootChildren = await driveList(apiKey, folderId);
+    const rootChildren = await driveList(apiKey, folderId,controller.signal,budget);
+    if(!isCurrent())return;
     const subfolders = rootChildren.filter(isFolder);
+    if(subfolders.length>512)throw Error("Drive folder count exceeds safe limit.");
 
-    const rootSounds = rootChildren.filter(f => !isFolder(f) && isAudio(f));
+    const rootSounds = rootChildren.filter(uniqueAudio);
     const cats = [];
 
     if(rootSounds.length){
@@ -1817,7 +2149,8 @@ async function refreshFromDrive(){
           id: f.id,
           name: f.name,
           mimeType: f.mimeType,
-          modifiedTime: f.modifiedTime,
+          modifiedTime: String(f.modifiedTime||""),
+          sourceKey:"drive:"+f.id,
           downloadUrl: driveDownloadUrl(apiKey, f.id),
         }))
       });
@@ -1827,11 +2160,14 @@ async function refreshFromDrive(){
     for(const sf of subfolders){
       let files = [];
       try{
-        files = await driveList(apiKey, sf.id);
+        if(!isCurrent())return;
+        files = await driveList(apiKey, sf.id,controller.signal,budget);
+        if(!isCurrent())return;
       }catch(e){
-        console.warn("Subfolder list failed:", sf.name, e);
+        if(!isCurrent())return;
+        incomplete=true;console.warn("Drive subfolder listing failed.");
       }
-      const aud = files.filter(f => !isFolder(f) && isAudio(f));
+      const aud = files.filter(uniqueAudio);
       if(!aud.length) continue;
       cats.push({
         id: sf.id,
@@ -1840,14 +2176,21 @@ async function refreshFromDrive(){
           id: f.id,
           name: f.name,
           mimeType: f.mimeType,
-          modifiedTime: f.modifiedTime,
+          modifiedTime: String(f.modifiedTime||""),
+          sourceKey:"drive:"+f.id,
           downloadUrl: driveDownloadUrl(apiKey, f.id),
         }))
       });
     }
 
-    categories = cats;
-    indexSounds();
+    if(!isCurrent())return;
+    if(incomplete){
+      if((catalogMode==="online Drive"||catalogMode==="cached")&&activeDriveFolder===folderId){setStatus("Drive listing incomplete; retained current catalog.",true);return;}
+      if(restoreCatalog("drive:"+folderId,apiKey)){setStatus("Drive listing incomplete; retained cached catalog. Check offline readiness.",true);return;}
+    }
+    categories = cats;catalogMode=incomplete?"partial Drive":"online Drive";activeDriveFolder=folderId;
+    if(!incomplete)saveCatalog("drive:"+folderId);
+    indexSounds({partial:incomplete});
     activeCategoryId = "__all";
     setSearchQuery("");
     selectedIdx = -1;
@@ -1855,24 +2198,28 @@ async function refreshFromDrive(){
     renderPads();
 
     const total = categories.reduce((n,c) => n + c.sounds.length, 0);
-    setStatus(`Loaded ${total} sound(s) across ${categories.length} category(ies).`, false);
+    setStatus(`${incomplete?"Partial Drive listing: ":""}Loaded ${total} sound(s) across ${categories.length} category(ies).`, incomplete);
 
     // Optional preload
-    if(els.preload.checked){
+    if(!incomplete&&els.preload.checked){
       preloadAllVisible();
     }
   }catch(e){
-    console.error(e);
-    setStatus("Could not load Drive folder. Check API key, sharing, and folder ID.", true);
-  }
+    if(!isCurrent())return;
+    if((catalogMode==="online Drive"||catalogMode==="cached")&&activeDriveFolder===folderId)setStatus("Drive refresh failed; retained current catalog.",true);
+    else if(!restoreCatalog("drive:"+folderId,apiKey))setStatus("Could not load Drive folder. Check API key, sharing, and folder ID.",true);
+  }finally{if(driveRefreshController===controller)driveRefreshController=null;}
 }
 
 els.refresh.addEventListener("click", refreshFromDrive);
 
 // Try local manifest first (optional). Then auto-refresh from Drive using baked defaults.
 (async () => {
+  const startupGeneration=catalogGeneration;
   let loadedLocalManifest = false;
   try{ loadedLocalManifest = await loadLocalManifest(); }catch(_){ }
+  if(!loadedLocalManifest&&startupGeneration!==catalogGeneration)return;
+  if(!loadedLocalManifest)loadedLocalManifest=restoreCatalog("local");
   try{
     const hasKey = !!String(els.apiKey.value||"").trim();
     const hasFolder = !!String(els.folder.value||"").trim();
@@ -1889,16 +2236,18 @@ els.refresh.addEventListener("click", refreshFromDrive);
   async function preloadAllVisible(){
     const sounds = categories.flatMap(c => c.sounds);
     if(!sounds.length) return;
-
+    const generation=catalogGeneration,run=++preloadGeneration;
     setStatus(`Preloading ${sounds.length}…`, false);
     let ok = 0;
     for(const s of sounds){
+      if(generation!==catalogGeneration||run!==preloadGeneration)return;
       try{
-        await ensureDecoded(s);
+        await ensureDecoded(s,{preload:true});
         ok++;
       }catch(_){}
     }
-    setStatus(`Preloaded ${ok}/${sounds.length}.`, false);
+    if(generation!==catalogGeneration||run!==preloadGeneration)return;
+    setStatus(`Preloaded ${ok}/${sounds.length}.`+(decodeEvictions?" Decoded memory limited; verified disk cache may be used on demand.":"")+(cacheWriteFailures?" Some cache writes failed; check offline readiness.":""), false);
     renderPads();
   }
 
@@ -2376,6 +2725,7 @@ initEmbeds();
 
   // Tick timer display
 
+  OMJN.setRefreshGuard(()=>activeAudioNodes.size||pendingSoundPlays||offlineScanBusy?"Wait for Soundboard playback or pending audio.":"");
   setInterval(renderMeta, 250);
   renderMeta();
 
