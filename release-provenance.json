@@ -1,23 +1,25 @@
 {
   "sourceRepository": "Broskii09/OMJN",
-  "sourceCommit": "208c6fbc73fe2d5e4ae54469a55a9608f3f82fa5",
-  "sourceRun": 50395866807,
-  "sourceArtifact": 17270689224,
-  "sourceManifestSha256": "f627124c92068c1b1a2cd60ee7f183360b7c4807b6c6c12ff09eccca3ce2395a",
-  "sourceRuntimeSha256": "6b626f4f5b0cc4cb8feb8d4245679431a1b941f17bc7aef4f68f56932e7016e1",
-  "hostedRuntimeSha256": "281c21154d21817436b43ec078c42ee38134ef7bec3920eb417b3583372c7cc9",
-  "hostedManifestSha256": "6b9075493462620afb5a7677d31524d3cba2a941f09161298b4ce6f16a6c1ae3",
+  "sourceCommit": "46383b7d6ec397d067f58fdfb84ec9b172b23f24",
+  "sourceRun": 50403806167,
+  "sourceArtifact": 17274606467,
+  "sourceManifestSha256": "9543b895099a986fe52e5b922578564c4016a6be9d5d53b41a3f88364cf2fe10",
+  "sourceRuntimeSha256": "4fa946a061509a0d065c27b4a39688ec6d477a0c56e5b21b1049dc8dd0be5012",
+  "hostedRuntimeSha256": "ea89495cfd96c78bc34381a06c42e856b139388c0ef6c04474b152865263ef08",
+  "hostedManifestSha256": "c821921d9eddf242dde97d8f9656d49f0bf83b322c475f5ba8d9bd5f88ad3c29",
   "namespace": "openmicandjamnight-test",
-  "rollbackCommit": "5655a143df8267e88acc44b2ae23bc2f9cff8f73",
-  "rollbackBranch": "candidate-phase3e-29ce0f7",
-  "purpose": "Public TEST-only acceptance candidate; release gate requires both source certification runs to pass before publication",
+  "rollbackCommit": "5e3e74ae497075eb6e2b15c8692530c275910ce7",
+  "rollbackBranch": "candidate-phase3f-208c6fb",
+  "phase3eRollbackCommit": "5655a143df8267e88acc44b2ae23bc2f9cff8f73",
+  "phase3eRollbackBranch": "candidate-phase3e-29ce0f7",
+  "purpose": "Public TEST-only acceptance candidate; do not publish until complete certification including the outstanding Firefox rerun and WebKit jobs passes",
   "certificationRuns": [
-    50395866807,
-    50395876400
+    50403806167,
+    50403813329
   ],
   "adaptations": [
     "shared.js: dedicated namespace; preserve source stamp",
-    "soundboard.js: disable legacy preference migration and isolate IndexedDB",
+    "soundboard.js: disable legacy preference migration and isolate IndexedDB (unchanged hosted runtime)",
     "four HTML pages: noindex,nofollow",
     "regenerated site-version and manifest"
   ]

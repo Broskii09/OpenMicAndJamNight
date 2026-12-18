@@ -5,7 +5,7 @@
 const OMJN = (() => {
   const LEGACY_STORAGE_KEY = "omjn.showState.v1";
   // Release tooling stamps the exact source commit into packaged shared.js.
-  const LOADED_RELEASE_SOURCE = "208c6fbc73fe2d5e4ae54469a55a9608f3f82fa5";
+  const LOADED_RELEASE_SOURCE = "46383b7d6ec397d067f58fdfb84ec9b172b23f24";
 
 // Dedicated hosted TEST namespace; never migrate original-site records.
 const APP_SCOPE = "openmicandjamnight-test";
@@ -2508,6 +2508,49 @@ async function loadBitmapFromFile(f){
     return checkForSiteUpdate({ reason: "manual" });
   }
 
+  // Phase 4B.1: appearance is local workspace data, never canonical show state.
+  function initWorkspaceAppearance(){
+    const body=document.body;
+    if(!body?.matches(".operatorPage, .soundboardPage"))return;
+    const control=document.getElementById("workspaceTheme");
+    const status=document.getElementById("workspaceThemeStatus");
+    const key=scopedKey("workspace.appearance.v1");
+    const normalize=value=>value==="light"?"light":"dark";
+    let current="dark";
+    function apply(value){
+      current=normalize(value);
+      body.dataset.workspaceTheme=current;
+      if(control)control.value=current;
+    }
+    function restore(){
+      try{
+        const raw=localStorage.getItem(key);
+        let value=null;
+        try{value=JSON.parse(raw||"null");}catch(_){}
+        apply(value?.version===1?value.theme:"dark");
+        if(status)status.textContent="Workspace appearance is independent of Viewer settings.";
+      }catch(_){
+        if(status)status.textContent="Workspace storage is unavailable; using the current appearance.";
+      }
+    }
+    restore();
+    if(control)control.addEventListener("change",()=>{
+      const next=normalize(control.value);
+      try{
+        localStorage.setItem(key,JSON.stringify({version:1,theme:next}));
+        apply(next);
+        if(status)status.textContent="Workspace appearance saved.";
+      }catch(_){
+        apply(current);
+        if(status)status.textContent="Could not save appearance; previous setting retained.";
+      }
+    });
+    window.addEventListener("storage",event=>{if(event.key===key||event.key===null)restore();});
+    window.addEventListener("pageshow",restore);
+    window.addEventListener("focus",restore);
+  }
+
+  initWorkspaceAppearance();
   initSiteUpdatePrompt();
   initTabDiagnostics();
   initClockMonitoring();

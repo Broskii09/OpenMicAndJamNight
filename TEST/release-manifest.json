@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "environment": "test",
-  "sourceCommit": "208c6fbc73fe2d5e4ae54469a55a9608f3f82fa5",
-  "updatedAt": "2026-12-18T15:51:35-06:00",
-  "version": "208c6fbc73fe2d5e4ae54469a55a9608f3f82fa5-281c21154d218174-test",
-  "runtimeSha256": "281c21154d21817436b43ec078c42ee38134ef7bec3920eb417b3583372c7cc9",
+  "sourceCommit": "46383b7d6ec397d067f58fdfb84ec9b172b23f24",
+  "updatedAt": "2026-12-18T16:41:50-06:00",
+  "version": "46383b7d6ec397d067f58fdfb84ec9b172b23f24-ea89495cfd96c78b-test",
+  "runtimeSha256": "ea89495cfd96c78bc34381a06c42e856b139388c0ef6c04474b152865263ef08",
   "files": [
     {
       "path": "ads_manifest.json",
@@ -13,8 +13,8 @@
     },
     {
       "path": "app.css",
-      "bytes": 139065,
-      "sha256": "eb8712e321416f7f3120c8d251e0e10b4a1ce7b5836683c18721a7dbf7eae435"
+      "bytes": 148317,
+      "sha256": "3a499f391d4cf26b8a55fdbedbba97923d13c86a977ac0993562789192a53861"
     },
     {
       "path": "assets/InSeitz Media Logo.png",
@@ -83,8 +83,8 @@
     },
     {
       "path": "operator.html",
-      "bytes": 77089,
-      "sha256": "99f221441c727500448ee865773052498eeca76b74712eee16f50bb909026260"
+      "bytes": 77680,
+      "sha256": "11e3f97ce309aaec16bfa243bd4a31d21dd54f9521978f3558f5dab4cf4e5ace"
     },
     {
       "path": "operator.js",
@@ -93,18 +93,18 @@
     },
     {
       "path": "shared.js",
-      "bytes": 113007,
-      "sha256": "c21d4d560cc65e0c6fa5edf4a44c97072262c51641a1a5989c7b6ded05778c6d"
+      "bytes": 114737,
+      "sha256": "612513196db96489d049f31bf2d1fb3798a9b6b87b13ce5c62466231b45d5ae2"
     },
     {
       "path": "site-version.json",
       "bytes": 151,
-      "sha256": "aabc5139c29071b48134f321211e3846c2ced434d1f1831137c8cebc0fbf3512"
+      "sha256": "fc15b432bf7d2a6e2a713248b1d1d26ba89d5d3bed95262b8e671bfbb40dd481"
     },
     {
       "path": "soundboard.html",
-      "bytes": 17153,
-      "sha256": "fc2f588f44ef806e7ec320afd909e4e565e8f7a46643801c32d85cdcf7c7174d"
+      "bytes": 17728,
+      "sha256": "45260718ecc19141707d8d2fc8a27c7e819f78c36c3d7b7f2cf6e540ca3e092d"
     },
     {
       "path": "soundboard.js",
