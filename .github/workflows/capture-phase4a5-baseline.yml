@@ -1,0 +1,86 @@
+name: Capture OMJN Phase 4A.5 accepted runtime baseline
+on:
+  push:
+    branches: [capture-phase4a5-6a6d608]
+    paths:
+      - '.github/workflows/capture-phase4a5-baseline.yml'
+      - 'validation/capture-phase4a5/**'
+permissions:
+  contents: read
+jobs:
+  capture:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Broskii09/OpenMicAndJamNight
+          ref: c3c56e9a2efa67973799e2392daed25fa155e051
+          path: accepted
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Broskii09/OMJN
+          ref: 6a6d60830f68df242c5fcadb0acb178aabeb9058
+          path: baseline
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify immutable accepted capture inputs
+        run: |
+          python3 - <<'PY'
+          import json, pathlib, hashlib, subprocess
+          P=pathlib.Path
+          sha=lambda b: hashlib.sha256(b).hexdigest()
+          def git(root,*args):return subprocess.check_output(["git","-C",root,*args]).decode().strip()
+          assert git("accepted","rev-parse","HEAD")=="c3c56e9a2efa67973799e2392daed25fa155e051"
+          assert git("accepted","rev-parse","HEAD^{tree}")=="13f3fe31c85711342ccc0cd66404350590763c2a"
+          assert git("baseline","rev-parse","HEAD")=="6a6d60830f68df242c5fcadb0acb178aabeb9058"
+          assert git("baseline","rev-parse","HEAD^{tree}")=="cd816862710345735e43632a970e577b4fa98cf7"
+          root=P("accepted/TEST"); raw=(root/"release-manifest.json").read_bytes()
+          assert sha(raw)=="ca2de22b1e0941a87c23b102e109c9536e8a1aa6f99c00b186ab1e0f3e6d7edc"
+          m=json.loads(raw);assert len(m["files"])==23 and m["sourceCommit"]=="6a6d60830f68df242c5fcadb0acb178aabeb9058" and m["environment"]=="test"
+          for f in m["files"]:
+              b=(root/f["path"]).read_bytes()
+              assert len(b)==f["bytes"] and sha(b)==f["sha256"],f["path"]
+          assert {p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()}=={f["path"] for f in m["files"]}|{"release-manifest.json"}
+          assert sha((P("accepted")/"release-provenance.json").read_bytes())=="b101be943ab684d11d708fd5d8604fd0a21c28f9fa8b8715770b0fe9dfe66569"
+          assert git("accepted","status","--porcelain")=="" and git("baseline","status","--porcelain")==""
+          print("PASS exact accepted hosted tree, source tree and all 23 manifest entries; capture only")
+          PY
+          node --check validation/capture-phase4a5/capture.spec.js
+      - name: Install pinned Playwright dependencies
+        working-directory: baseline/OMJN/TEST
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+      - name: Collect isolated native baseline evidence
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/site/OpenMicAndJamNight" "$GITHUB_WORKSPACE/capture-evidence"
+          cp -a accepted/TEST accepted/index.html "$RUNNER_TEMP/site/OpenMicAndJamNight/"
+          cp validation/capture-phase4a5/capture.spec.js baseline/OMJN/TEST/tests/a0-capture.spec.js
+          cp validation/hosting-probes.js baseline/OMJN/TEST/tests/hosting-probes.js
+          export OMJN_CAPTURE_OUT="$GITHUB_WORKSPACE/capture-evidence"
+          cd baseline/OMJN/TEST
+          cat > a0-capture.config.cjs <<'JS'
+          module.exports={testDir:"./tests",testMatch:"a0-capture.spec.js",workers:1,retries:0,maxFailures:1,timeout:180000,outputDir:process.env.OMJN_CAPTURE_OUT+"/failure-diagnostics",reporter:[["list"],["json",{outputFile:process.env.OMJN_CAPTURE_OUT+"/test-results.json"}]],use:{browserName:"chromium",timezoneId:"America/Chicago",trace:"retain-on-failure",screenshot:"only-on-failure"}};
+          JS
+          python3 -m http.server 3010 --bind 127.0.0.1 --directory "$RUNNER_TEMP/site" > "$OMJN_CAPTURE_OUT/http.log" 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          for i in {1..20}; do curl -fsS http://127.0.0.1:3010/OpenMicAndJamNight/TEST/ >/dev/null && break; sleep 1; done
+          curl -fsS http://127.0.0.1:3010/OpenMicAndJamNight/TEST/release-manifest.json | cmp - "$GITHUB_WORKSPACE/accepted/TEST/release-manifest.json"
+          npx playwright test --config a0-capture.config.cjs
+      - name: Retain baseline screenshots, measurements and failure diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: omjn-phase4a5-actual-runtime-baseline
+          path: capture-evidence/
+          if-no-files-found: error
+          retention-days: 30
