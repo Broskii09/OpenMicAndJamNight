@@ -1,6 +1,6 @@
-// E02-02 only. Approved A0 Evidence-Gate Amendment v1.0.
+// E02-03 only. Approved A0 Evidence-Gate Amendment v1.0.
 // Preserve historical capture attempts in Git history. No application, CI YAML,
-// deployment or certification edits. No E01/E02-01 repeat, E02-03/04, E03/E04.
+// deployment or certification edits. No E01/E02-01/02 repeat, E02-04, E03/E04.
 const {test,expect}=require("@playwright/test");
 const fs=require("node:fs"),path=require("node:path");
 const OUT=process.env.OMJN_CAPTURE_OUT;
@@ -14,8 +14,10 @@ const BASE="http://127.0.0.1:3010/OpenMicAndJamNight/TEST/";
 const START=1440, HEIGHT=900;
 const LIMIT=5000, NATIVE=4500;
 const rowSel=id=>'.queueItem[data-id="'+id+'"]';
-const activeSel=rowSel("qa-next"),deckSel=rowSel("qa-deck"),liveSel=rowSel("qa-live");
-const historySel="#queue .doneDetails > summary";
+// In SPLASH, the previously named qa-live fixture row is QUEUED, not live.
+const activeSel=rowSel("qa-live"),hbSel=rowSel("qa-hb"),adSel=rowSel("qa-ad");
+const menuSel=activeSel+" .qSpecialMenu";
+const imSel="#intermissionModal .modalPanel",adPanelSel="#adModal .modalPanel",hbPanelSel="#hbBuildModal .modalPanel";
 // Scope compact diagnostics to this test only. Existing workflow remains byte-identical.
 // No continuous trace/screencast: preserve named screenshots, geometry and real action errors.
 test.use({viewport:{width:START,height:HEIGHT},actionTimeout:NATIVE,navigationTimeout:NATIVE,
@@ -32,7 +34,7 @@ async function state(p){
   return {source:OMJN.getLoadedReleaseSource(),scope:OMJN.appScope,
     phase:s.phase,revision:s.stateRevision,current:s.currentSlotId,timer:s.timer,
     paperCount:s.operatorPrefs.paperSlotCount,retired:s.operatorPrefs.retiredPaperSlots||[],
-    queue:s.queue};
+    armed:s.operatorPrefs.armedNextSlotId??null,queue:s.queue,houseBandQueues:s.houseBandQueues};
  });
 }
 async function assetEvidence(p){
@@ -76,7 +78,7 @@ async function measure(p,selectors){
     points.push({x:round(x),y:round(y),recipient:desc(hit),receives:!!(hit&&(e===hit||e.contains(hit)))});
    }
    return {...desc(e),name:(e.getAttribute("aria-label")||e.getAttribute("title")||e.textContent||"").trim().slice(0,100),
-     role:e.getAttribute("role"),type:e.getAttribute("type"),disabled:!!e.disabled||e.getAttribute("aria-disabled")==="true"||!!e.closest("[inert]"),
+     role:e.getAttribute("role"),ariaModal:e.getAttribute("aria-modal"),ariaLabelledBy:e.getAttribute("aria-labelledby"),ariaPressed:e.getAttribute("aria-pressed"),ariaExpanded:e.getAttribute("aria-expanded"),scrollPosition:[e.scrollLeft,e.scrollTop],type:e.getAttribute("type"),disabled:!!e.disabled||e.getAttribute("aria-disabled")==="true"||!!e.closest("[inert]"),
      focused:e===document.activeElement,tabIndex:e.tabIndex,rendered,rect:r,
      inViewport:rendered&&r.right>0&&r.bottom>0&&r.x<innerWidth&&r.y<innerHeight,
      clippedIntersection:{x:round(x1),y:round(y1),w:round(Math.max(0,x2-x1)),h:round(Math.max(0,y2-y1))},
@@ -93,7 +95,8 @@ async function measure(p,selectors){
     queueScroll:[document.querySelector("#queue")?.scrollLeft,document.querySelector("#queue")?.scrollTop],
     ownership:document.body.dataset.operatorOwnership,theme:document.body.dataset.workspaceTheme,
     phase:OMJN.loadState().phase,revision:OMJN.loadState().stateRevision,historyExpanded:document.querySelector('#queue .doneDetails')?.open??null,
-    focus:{...desc(a),type:a?.getAttribute("type")??null,insideEditor:!!a?.closest("[data-inline-edit-root]")},
+    focus:{...desc(a),name:(a?.getAttribute("aria-label")||a?.textContent||"").trim().slice(0,100),type:a?.getAttribute("type")??null,insideEditor:!!a?.closest("[data-inline-edit-root]"),modal:a?.closest(".modalOverlay")?.id??null},
+    modalOpenClass:document.body.classList.contains("modalOpen"),visibleModals:[...document.querySelectorAll(".modalOverlay:not([hidden])")].filter(e=>e.getClientRects().length).map(e=>e.id),
     rows};
  },selectors);
 }
@@ -135,86 +138,77 @@ async function buildFixture(p){
 
 
 
-test("E02-02 only: constrained split queue, native Move prompt and keyboard move, completed history and no-show Re-queue",async({page:p,context})=>{
+
+
+test("E02-03 only: queued-row special menu and Intermission, graphic ad, House Band builder entry and Cancel",async({page:p,context})=>{
  test.setTimeout(120000);
- const journal={scenario:"E02-02",source:SOURCE,host:HOST,scope:SCOPE,captureCommit:process.env.GITHUB_SHA||null,
-  run:process.env.GITHUB_RUN_ID||null,attempt:process.env.GITHUB_RUN_ATTEMPT||null,
-  playwright:require("@playwright/test/package.json").version,browser:"chromium",targetViewport:[960,1080],
-  stepCeilingMs:LIMIT,nativeTimeoutMs:NATIVE,priorPairsReused:29,limitedBL04Retained:true,
-  fixtureAdditions:"Synthetic completed timestamps, done duration, no-show notes and dedicated image asset; no actual show data",
-  status:"incomplete",steps:[],observations:[],errors:[],warnings:[],dialogs:[],blocked:[],keyboardPath:[]};
- let allowedDialog=null,failed=null;
- const persist=()=>write("E02-02-summary",journal);
+ const journal={scenario:"E02-03",source:SOURCE,host:HOST,scope:SCOPE,captureCommit:process.env.GITHUB_SHA||null,
+  run:process.env.GITHUB_RUN_ID||null,attempt:process.env.GITHUB_RUN_ATTEMPT||null,playwright:require("@playwright/test/package.json").version,
+  browser:"chromium",targetViewport:[1440,900],stepCeilingMs:LIMIT,nativeTimeoutMs:NATIVE,
+  priorPairsReused:39,limitedBL04Retained:true,fixture:"Reuse E02-02 synthetic fixture in SPLASH; qa-live ID is ordinary QUEUED row #1, no Start or on-air action.",
+  status:"incomplete",steps:[],observations:[],subcases:[],errors:[],warnings:[],dialogs:[],blocked:[]};
+ let failed=null,baseline=null;
+ const persist=()=>write("E02-03-summary",journal);
  persist();
  p.on("pageerror",e=>{journal.errors.push(String(e.message).slice(0,1500));persist()});
  p.on("console",m=>{if(["warning","error"].includes(m.type())&&journal.warnings.length<50)journal.warnings.push({type:m.type(),message:m.text().slice(0,400)})});
- p.on("dialog",async d=>{
-  const expected=allowedDialog;allowedDialog=null;
-  const ok=!!expected&&d.type()===expected.type&&expected.message.test(d.message())&&
-    (expected.defaultValue===undefined||d.defaultValue()===expected.defaultValue);
-  const record={type:d.type(),message:d.message().slice(0,500),defaultValue:d.defaultValue(),expected:ok,
-   disposition:ok&&expected.accept?"accepted synthetic Start":"dismissed"};
-  journal.dialogs.push(record);
-  try{if(ok&&expected.accept)await d.accept();else await d.dismiss()}
-  catch(e){journal.errors.push("Native dialog handling: "+String(e))}
-  persist();
- });
+ p.on("dialog",async d=>{journal.dialogs.push({type:d.type(),message:d.message().slice(0,500),disposition:"unexpected; dismissed"});
+  try{await d.dismiss()}catch(e){journal.errors.push(String(e))}persist()});
  async function step(name,fn){
-  const t=Date.now(),r={name,startedAt:new Date(t).toISOString(),status:"running"};
-  journal.steps.push(r);persist();
-  try{
-   const value=await bounded(fn);
-   if(journal.errors.length)throw Error("Unexpected page exception; stop on material failure");
-   if(journal.dialogs.some(d=>!d.expected))throw Error("Unexpected native dialog; stop on material failure");
+  const t=Date.now(),r={name,startedAt:new Date(t).toISOString(),status:"running"};journal.steps.push(r);persist();
+  try{const value=await bounded(fn);
+   if(journal.errors.length)throw Error("Unexpected page exception; stop");
+   if(journal.dialogs.length)throw Error("Unexpected native dialog; stop");
    r.status="passed";return value;
   }catch(e){r.status="failed";r.error=String(e.stack||e).slice(0,12000);throw e}
   finally{r.durationMs=Date.now()-t;persist();console.log("E02_STEP "+JSON.stringify(r))}
  }
  const masks=()=>[p.locator("#sbApiKey"),p.locator("#sbFolder")];
+ // Let actual scheduled focus/outside-click callbacks run; no DOM or state injection.
+ async function settle(){await p.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>setTimeout(resolve,0)))))}
  async function capture(name,selectors){
   const data=await step(name+" geometry",()=>measure(p,selectors));
-  expect(data.source).toBe(SOURCE);expect(data.scope).toBe(SCOPE);expect(data.viewport).toEqual([960,1080]);
+  expect(data.source).toBe(SOURCE);expect(data.scope).toBe(SCOPE);expect(data.viewport).toEqual([1440,900]);
   write(name,data);
-  const brief={name,focus:data.focus,scroll:data.windowScroll,queueScroll:data.queueScroll,revision:data.revision,
-   historyExpanded:data.historyExpanded,rows:data.rows.map(r=>({selector:r.selector,text:r.text,rect:r.row.rect,
-    rowHits:r.row.sampleReceives,controls:r.controls.filter(c=>c.rendered).map(c=>({
-     name:c.name,classes:c.classes,rect:c.rect,disabled:c.disabled,inViewport:c.inViewport,sampleReceives:c.sampleReceives,
-     focused:c.focused,tabIndex:c.tabIndex,client:c.client,content:c.content}))}))};
+  const brief={name,focus:data.focus,scroll:data.windowScroll,queueScroll:data.queueScroll,revision:data.revision,phase:data.phase,
+   modalOpenClass:data.modalOpenClass,visibleModals:data.visibleModals,rows:data.rows.map(r=>({selector:r.selector,text:r.text.slice(0,500),rect:r.row.rect,
+     role:r.row.role,ariaModal:r.row.ariaModal,scroll:r.row.scrollPosition,client:r.row.client,content:r.row.content,
+     controls:r.controls.filter(c=>c.rendered).map(c=>({id:c.id,name:c.name,classes:c.classes,rect:c.rect,disabled:c.disabled,
+       ariaPressed:c.ariaPressed,ariaExpanded:c.ariaExpanded,focused:c.focused,inViewport:c.inViewport,sampleReceives:c.sampleReceives}))}))};
   journal.observations.push(brief);persist();
   console.log("E02_OBSERVATION "+JSON.stringify(brief));
   await step(name+" screenshot",()=>p.screenshot({path:path.join(OUT,name+".png"),mask:masks(),caret:"hide",timeout:NATIVE}));
   return data;
  }
- const row=p.locator(activeSel),deck=p.locator(deckSel),live=p.locator(liveSel);
- const move=row.locator(".qActionMoveNum"),down=row.locator(".qActionDown");
- const details=p.locator("#queue .doneDetails"),summary=p.locator(historySel);
- const done=id=>details.locator(rowSel(id));
- const rq=id=>done(id).getByRole("button",{name:"Re-queue",exact:true});
- const slot=(s,id)=>s.queue.find(q=>q.id===id);
- const sameLive=(after,before)=>{
-  expect(after.phase).toBe("LIVE");expect(after.current).toBe("qa-live");
-  expect(after.timer).toEqual(before.timer);expect(slot(after,"qa-live")).toEqual(slot(before,"qa-live"));
+ const compareState=async label=>{
+  const now=await step(label+" read canonical projection",()=>state(p));
+  journal.lastState=now;persist();
+  await step(label+" verify no mutation",()=>expect(now).toEqual(baseline));
  };
- const historyIds=s=>s.queue.filter(q=>["DONE","SKIPPED"].includes(q.status)).map(q=>q.id);
- async function tabTo(target,label){
-  // Actual Tab navigation; never programmatic DOM activation or forced focus.
-  // Traversal is bounded to at most six native key presses inside the disclosure.
-  await step(label,async()=>{
-   for(let k=0;k<6;k++){
-    await p.keyboard.press("Tab");
-    const focus=await p.evaluate(()=>{
-     const a=document.activeElement;
-     return {tag:a?.tagName,id:a?.id||null,classes:typeof a?.className==="string"?a.className:"",
-      text:(a?.textContent||"").trim().slice(0,80),row:a?.closest("[data-id]")?.dataset.id||null,
-      inHistory:!!a?.closest("#queue .doneDetails")};
-    });
-    journal.keyboardPath.push({label,...focus});persist();
-    if(await target.evaluate(e=>e===document.activeElement,{},{timeout:1000}))return;
-    if(!focus.inHistory)throw Error("Tab left completed disclosure before intended control");
-   }
-   throw Error("Target not reached through bounded history Tab traversal");
+ async function click(label,locator){
+  await step(label+" reveal",()=>locator.scrollIntoViewIfNeeded({timeout:NATIVE}));
+  await step(label+" native click",()=>locator.click({timeout:NATIVE}));
+  await step(label+" settle",settle);
+ }
+ async function begin(name){journal.subcases.push({name,status:"running"});persist()}
+ function finish(){journal.subcases.at(-1).status="passed";persist()}
+ const row=p.locator(activeSel),trigger=row.locator(".qActionInsertSpecial"),menu=row.locator(".qSpecialMenu");
+ const before=menu.getByRole("button",{name:"Before",exact:true}),after=menu.getByRole("button",{name:"After",exact:true});
+ const type=menu.getByRole("button",{name:"Intermission",exact:true});
+ const hb=p.locator(hbSel),ad=p.locator(adSel);
+ async function openModalCheck(id){
+  await step(id+" visible",()=>expect(p.locator("#"+id)).toBeVisible({timeout:NATIVE}));
+  await step(id+" role and modal identity",async()=>{
+   await expect(p.locator("#"+id+" .modalPanel")).toHaveAttribute("role","dialog",{timeout:1000});
+   await expect(p.locator("#"+id+" .modalPanel")).toHaveAttribute("aria-modal","true",{timeout:1000});
+   expect(await p.evaluate(()=>Array.from(document.querySelectorAll(".modalOverlay:not([hidden])")).filter(e=>e.getClientRects().length).map(e=>e.id))).toEqual([id]);
   });
-  await step(label+" focus assertion",()=>expect(target).toBeFocused({timeout:NATIVE}));
+ }
+ async function cancelModal(id,cancelId,name,selectors){
+  await click(name+" Cancel",p.locator("#"+cancelId));
+  await step(name+" closed",()=>expect(p.locator("#"+id)).toBeHidden({timeout:NATIVE}));
+  await capture(name+"-closed",selectors);
+  await compareState(name+" after Cancel");
  }
  try{
   await step("block all external requests",()=>context.route("**/*",async route=>{
@@ -224,146 +218,126 @@ test("E02-02 only: constrained split queue, native Move prompt and keyboard move
    return route.abort();
   }));
   await step("navigate accepted loopback Operator",()=>p.goto(BASE+"operator.html",{waitUntil:"domcontentloaded",timeout:NATIVE}));
-  await step("verify runtime source, scope and readiness",()=>p.waitForFunction(({source,scope})=>typeof OMJN!=="undefined"&&
-    typeof OMJN.getLoadedReleaseSource==="function"&&OMJN.getLoadedReleaseSource()===source&&OMJN.appScope===scope,
-    {source:SOURCE,scope:SCOPE},{timeout:NATIVE}));
+  await step("verify runtime identity and readiness",()=>p.waitForFunction(({source,scope})=>typeof OMJN!=="undefined"&&
+   typeof OMJN.getLoadedReleaseSource==="function"&&OMJN.getLoadedReleaseSource()===source&&OMJN.appScope===scope,{source:SOURCE,scope:SCOPE},{timeout:NATIVE}));
   await step("verify active Operator ownership",()=>expect(p.locator("body")).toHaveAttribute("data-operator-ownership","active",{timeout:NATIVE}));
-  const fixture=await step("prepare isolated prior fixture plus synthetic history media",()=>buildFixture(p));
-  await step("validated synthetic JSON import",()=>p.locator("#importFile").setInputFiles({name:"e02-02-fixture.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(fixture))},{timeout:NATIVE}));
-  await step("verify imported show",()=>expect.poll(()=>p.evaluate(()=>({title:OMJN.loadState().showTitle,phase:OMJN.loadState().phase})),{timeout:NATIVE}).toEqual({title:fixture.showTitle,phase:fixture.phase}));
-  allowedDialog={type:"confirm",message:/^Start now:/,accept:true};
-  await step("native Start on disposable synthetic show (desktop setup only)",()=>p.locator("#btnStart").click({timeout:NATIVE}));
-  await step("verify synthetic LIVE and expected Start confirmation",async()=>{
-   await expect(p.locator("#statusBanner")).toContainText("Phase: LIVE",{timeout:NATIVE});
-   expect(journal.dialogs.filter(d=>d.type==="confirm"&&d.expected)).toHaveLength(1);
+  const fixture=await step("prepare prior synthetic fixture",()=>buildFixture(p));
+  await step("validated synthetic JSON import",()=>p.locator("#importFile").setInputFiles({name:"e02-03-fixture.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(fixture))},{timeout:NATIVE}));
+  await step("verify imported SPLASH without Start",()=>expect.poll(()=>p.evaluate(()=>({title:OMJN.loadState().showTitle,phase:OMJN.loadState().phase})),{timeout:NATIVE}).toEqual({title:fixture.showTitle,phase:"SPLASH"}));
+  baseline=await step("baseline canonical state",()=>state(p));journal.baseline=baseline;persist();
+  await step("verify eligible queued row, no live performer and no armed slot",async()=>{
+   expect(baseline.phase).toBe("SPLASH");expect(baseline.current||null).toBe(null);expect(baseline.armed).toBe(null);
+   const target=baseline.queue.find(q=>q.id==="qa-live");expect(target.status).toBe("QUEUED");expect(target.paperSlotNumber).toBe(1);
+   expect(baseline.queue.find(q=>q.id==="qa-ad").ad.assetId).toBe("a0-image");
+   await expect(trigger).toBeEnabled({timeout:NATIVE});
   });
-  await step("set sole split diagnostic viewport",()=>p.setViewportSize({width:960,height:1080}));
-  const initial=await step("baseline canonical queue and timer anchor",()=>state(p));
-  const assetsBefore=await step("read actual synthetic asset hashes before transactions",()=>assetEvidence(p));
-  journal.baseline=initial;journal.assetsBefore=assetsBefore;persist();
-  await step("verify fixture and legal movement targets",async()=>{
-   expect(initial.phase).toBe("LIVE");expect(initial.current).toBe("qa-live");expect(initial.paperCount).toBe(12);
-   expect(slot(initial,"qa-live").paperSlotNumber).toBe(1);
-   expect(slot(initial,"qa-next").paperSlotNumber).toBe(2);
-   expect(slot(initial,"qa-deck").paperSlotNumber).toBe(3);
-   expect(slot(initial,"qa-next").status).toBe("QUEUED");expect(slot(initial,"qa-deck").status).toBe("QUEUED");
-   expect(historyIds(initial)).toEqual(["qa-done","qa-no","qa-removed"]);
-   expect(slot(initial,"qa-no").noShow).toBe(true);
-   expect(slot(initial,"qa-no").media.imageAssetId).toBe("e02-no-show-image");
-   expect(assetsBefore.every(a=>a.exists&&a.size>0&&a.sha256.length===64)).toBe(true);
-   await expect(live.locator(".qActionUp")).toBeDisabled({timeout:1200});
-   await expect(live.locator(".qActionDown")).toBeDisabled({timeout:1200});
-   await expect(live.locator(".dragHandle")).toHaveAttribute("aria-disabled","true",{timeout:1200});
+  const assetsBefore=await step("synthetic asset hashes before dialog inspection",()=>assetEvidence(p));
+  journal.assetsBefore=assetsBefore;persist();expect(assetsBefore.every(a=>a.exists&&a.sha256.length===64)).toBe(true);
+
+  // One active-row Before/After route, ending in Intermission entry. No E01 blank slot.
+  await begin("active-row menu");
+  await click("queued row #1 Insert Special",trigger);
+  await step("verify position selection required",async()=>{
+   await expect(menu).toBeVisible({timeout:NATIVE});
+   await expect(trigger).toHaveAttribute("aria-expanded","true",{timeout:1000});
+   await expect(before).toHaveAttribute("aria-pressed","false",{timeout:1000});
+   await expect(after).toHaveAttribute("aria-pressed","false",{timeout:1000});
+   expect(await menu.locator(".qSpecialMenuTypeBtn").allTextContents()).toEqual(["Intermission","House Band","All Star Jam","Graphic Ad","Video Ad"]);
+   expect(await menu.locator(".qSpecialMenuTypeBtn:disabled").count()).toBe(5);
   });
-  // Existing Move # dialog semantics already certified. Open exactly once and dismiss.
-  await step("reveal existing eligible Move # button",()=>move.scrollIntoViewIfNeeded({timeout:NATIVE}));
-  await capture("E02-02-before-move-prompt",[activeSel,deckSel,liveSel]);
-  allowedDialog={type:"prompt",message:/^Move "QA Sarah Davis .+long performer name for geometry" to Open Slot number:$/,defaultValue:"2",accept:false};
-  await step("one native Move # click and dismiss actual prompt",()=>move.click({timeout:NATIVE}));
-  const canceled=await step("read state after canceled prompt",()=>state(p));
-  await step("verify expected prompt and zero canonical mutation",()=>{
-   expect(journal.dialogs.filter(d=>d.type==="prompt"&&d.expected)).toHaveLength(1);
-   expect(canceled).toEqual(initial);
+  await capture("E02-03-menu-unselected",[activeSel,menuSel]);
+  await click("Before choice",before);
+  await step("verify Before pressed, After released and types enabled",async()=>{
+   await expect(before).toHaveAttribute("aria-pressed","true",{timeout:1200});
+   await expect(after).toHaveAttribute("aria-pressed","false",{timeout:1200});
+   await expect(menu.locator(".qSpecialMenuHint")).toHaveText("Insert before this row",{timeout:1200});
+   expect(await menu.locator(".qSpecialMenuTypeBtn:enabled").count()).toBe(5);
   });
-  journal.afterCanceledPrompt=canceled;persist();
-  await capture("E02-02-after-move-cancel",[activeSel]);
-  // Exercise existing alternate keyboard-capable Down path, not drag or Move # swap.
-  await step("reveal eligible Down button",()=>down.scrollIntoViewIfNeeded({timeout:NATIVE}));
-  await step("Down native actionability trial",()=>down.click({trial:true,timeout:NATIVE}));
-  await step("focus Down for keyboard activation",()=>down.focus({timeout:NATIVE}));
-  await step("verify Down keyboard focus",()=>expect(down).toBeFocused({timeout:NATIVE}));
-  await capture("E02-02-down-focus",[activeSel]);
-  await step("one native keyboard Enter on Down",()=>p.keyboard.press("Enter"));
-  const moved=await step("read state after movement",()=>state(p));
-  journal.afterMove=moved;persist();
-  await step("verify exact two-paper swap, order and live floor",()=>{
-   const expected=initial.queue.map(q=>q.id==="qa-next"?{...q,paperSlotNumber:3}:q.id==="qa-deck"?{...q,paperSlotNumber:2}:q);
-   const a=expected.findIndex(q=>q.id==="qa-next"),b=expected.findIndex(q=>q.id==="qa-deck");
-   [expected[a],expected[b]]=[expected[b],expected[a]];
-   expect(moved.queue).toEqual(expected);
-   expect(moved.revision).toBe(initial.revision+1);expect(moved.paperCount).toBe(initial.paperCount);
-   expect(moved.retired).toEqual(initial.retired);sameLive(moved,initial);
-   expect(historyIds(moved)).toEqual(historyIds(initial));
+  await capture("E02-03-menu-before",[activeSel,menuSel]);
+  await click("After choice",after);
+  await step("verify After pressed and correct context",async()=>{
+   await expect(after).toHaveAttribute("aria-pressed","true",{timeout:1200});
+   await expect(before).toHaveAttribute("aria-pressed","false",{timeout:1200});
+   await expect(menu.locator(".qSpecialMenuHint")).toHaveText("Insert after this row",{timeout:1200});
+   expect(await menu.locator(".qSpecialMenuTypeBtn:enabled").count()).toBe(5);
   });
-  await capture("E02-02-after-down",[activeSel,deckSel,liveSel]);
-  // Actual disclosure and keyboard traversal across the three existing history variants.
-  await step("reveal completed history disclosure",()=>summary.scrollIntoViewIfNeeded({timeout:NATIVE}));
-  await step("verify initial closed disclosure and count three",async()=>{
-   await expect(summary).toContainText("Completed / No Show / Deleted",{timeout:1200});
-   await expect(summary).toContainText("3",{timeout:1200});
-   expect(await details.evaluate(e=>e.open)).toBe(false);
+  await capture("E02-03-menu-after",[activeSel,menuSel]);
+  await compareState("Before/After selection");
+  finish();
+
+  await begin("Intermission dialog from selected active row");
+  await click("Intermission type in selected After menu",type);
+  await openModalCheck("intermissionModal");
+  await step("verify intended insertion label, no on-air activation",async()=>{
+   await expect(p.locator("#imTitle")).toHaveText("Add Intermission",{timeout:1200});
+   await expect(p.locator("#btnImAdd")).toHaveText("Add After QA James Miller",{timeout:1200});
+   await expect(p.locator("#btnImLive")).toHaveText("Go Live Now",{timeout:1200});
   });
-  await capture("E02-02-history-collapsed",[historySel]);
-  await step("native completed-history disclosure click",()=>summary.click({timeout:NATIVE}));
-  await step("verify expanded disclosure and focus",async()=>{
-   expect(await details.evaluate(e=>e.open)).toBe(true);
-   await expect(summary).toBeFocused({timeout:1200});
-   expect(await state(p)).toEqual(moved);
+  await capture("E02-03-intermission-open",[imSel,activeSel,menuSel]);
+  await compareState("Intermission entry");
+  await cancelModal("intermissionModal","btnImCancel","E02-03-intermission",[activeSel,menuSel,imSel]);
+  // Menu's DOM may outlive internal close until rerender; record actual presence, not a fabricated closure.
+  finish();
+
+  await begin("existing graphic advertisement editor");
+  await click("graphic ad Edit",ad.locator(".qActionEdit"));
+  await openModalCheck("adModal");
+  await step("verify existing graphic upload source and label",async()=>{
+   await expect(p.locator("#adKind")).toHaveValue("graphic",{timeout:1200});
+   await expect(p.locator("#adSource")).toHaveValue("upload",{timeout:1200});
+   await expect(p.locator("#adLabel")).toHaveValue("QA Graphic Ad",{timeout:1200});
   });
-  for(const [id,role] of [["qa-done","DONE"],["qa-no","NO-SHOW"],["qa-removed","DELETED"]]){
-   await tabTo(rq(id),"native Tab traversal to "+id+" Re-queue");
-   await step("reveal "+id+" history row",()=>rq(id).scrollIntoViewIfNeeded({timeout:NATIVE}));
-   await step("verify "+id+" status and immovable history controls",async()=>{
-    await expect(done(id).locator(".qRole")).toHaveText(role,{timeout:1000});
-    await expect(done(id).locator(".qActionUp")).toBeDisabled({timeout:1000});
-    await expect(done(id).locator(".qActionDown")).toBeDisabled({timeout:1000});
-    await expect(done(id).locator(".dragHandle")).toHaveAttribute("aria-disabled","true",{timeout:1000});
-   });
-   await capture("E02-02-history-"+id,[rowSel(id),historySel]);
-   await step(id+" Re-queue native actionability trial only",()=>rq(id).click({trial:true,timeout:NATIVE}));
+  await capture("E02-03-ad-open",[adPanelSel,adSel]);
+  await compareState("Ad editor entry");
+  await cancelModal("adModal","btnAdCancel","E02-03-ad",[adSel,adPanelSel]);
+  finish();
+
+  // Keep the known possible outside-click/save interaction last. Do not alter draft.
+  await begin("existing House Band builder via inline Edit");
+  await click("House Band row Edit",hb.locator(".qActionEdit"));
+  await step("verify actual inline editor and builder entry",async()=>{
+   await expect(hb.locator("[data-inline-edit-root]")).toBeVisible({timeout:NATIVE});
+   await expect(hb.getByRole("button",{name:"Edit set…",exact:true})).toBeVisible({timeout:NATIVE});
+  });
+  await capture("E02-03-hb-inline",[hbSel]);
+  await compareState("House Band inline entry");
+  await click("House Band Edit set",hb.getByRole("button",{name:"Edit set…",exact:true}));
+  await openModalCheck("hbBuildModal");
+  await step("verify existing edit-mode builder and category list",async()=>{
+   await expect(p.locator("#btnHbBuildSave")).toHaveText("Save",{timeout:1200});
+   expect(await p.locator("#hbBuildList .hbBuildRow").count()).toBeGreaterThan(0);
+  });
+  await capture("E02-03-hb-builder-open",[hbPanelSel,hbSel]);
+  await compareState("House Band builder entry");
+  // Cancel may trigger a legacy outside-click save of the outer inline draft. Capture outcome then stop if state changes.
+  await cancelModal("hbBuildModal","btnHbBuildCancel","E02-03-hb-builder",[hbSel,hbPanelSel]);
+  const inlineOpen=await step("observe outer editor retained or closed",()=>hb.locator("[data-inline-edit-root]").count());
+  journal.hbOuterEditorAfterCancel=inlineOpen;persist();
+  if(inlineOpen){
+   await click("discard unchanged outer inline draft",hb.locator(".qActionCancel"));
+   await step("verify outer editor closed",()=>expect(hb.locator("[data-inline-edit-root]")).toHaveCount(0,{timeout:NATIVE}));
+   await compareState("Outer inline Cancel");
   }
-  const before=await step("read state before authorized synthetic no-show Re-queue",()=>state(p));
-  expect(before).toEqual(moved);
-  journal.beforeRequeue=before;persist();
-  const expectedNumber=Math.max(before.paperCount,...before.queue.filter(q=>!["DONE","SKIPPED"].includes(q.status)).map(q=>q.paperSlotNumber||0))+1;
-  await step("reveal no-show Re-queue for one authorized activation",()=>rq("qa-no").scrollIntoViewIfNeeded({timeout:NATIVE}));
-  await step("one native no-show Re-queue click",()=>rq("qa-no").click({timeout:NATIVE}));
-  const after=await step("read committed re-queue state",()=>state(p));
-  journal.afterRequeue=after;journal.expectedRequeuePaper=expectedNumber;persist();
-  await step("verify re-queue identity, next paper, history and live preservation",()=>{
-   const old=slot(before,"qa-no"),restored=slot(after,"qa-no");
-   expect(restored).toEqual({...old,status:"QUEUED",completedAt:null,actualEndedAt:null,actualDurationMs:null,
-    actualWallDurationMs:null,noShow:false,queueRemoved:false,removedPaperSlotNumber:null,isPlaceholder:false,paperSlotNumber:expectedNumber});
-   expect(expectedNumber).toBe(13);expect(after.paperCount).toBe(13);expect(after.revision).toBe(before.revision+1);
-   expect(after.retired).toEqual(before.retired);sameLive(after,before);
-   expect(historyIds(after)).toEqual(["qa-done","qa-removed"]);
-   const oldIds=new Set(before.queue.map(q=>q.id));
-   const added=after.queue.filter(q=>!oldIds.has(q.id));
-   expect(added).toHaveLength(1);expect(added[0]).toMatchObject({status:"EMPTY",isPlaceholder:true,paperSlotNumber:10});
-   expect(after.queue.filter(q=>q.id!=="qa-no"&&oldIds.has(q.id))).toEqual(before.queue.filter(q=>q.id!=="qa-no"));
-   expect(after.queue.filter(q=>q.id==="qa-no")).toHaveLength(1);
-   const active=after.queue.filter(q=>!["DONE","SKIPPED"].includes(q.status));
-   expect(active.at(-1).id).toBe("qa-no");
-   expect(after.queue.length).toBe(before.queue.length+1);
-  });
-  const assetsAfter=await step("read actual synthetic assets after re-queue",()=>assetEvidence(p));
-  await step("verify unchanged asset bytes and references",()=>{
-   expect(assetsAfter).toEqual(assetsBefore);
-   expect(slot(after,"qa-no").media).toEqual(slot(before,"qa-no").media);
-  });
-  journal.assetsAfter=assetsAfter;persist();
-  await step("verify history disclosure retained with two records",async()=>{
-   await expect(summary).toContainText("2",{timeout:1500});
-   expect(await details.evaluate(e=>e.open)).toBe(true);
-   expect(await done("qa-no").count()).toBe(0);
-   await expect(p.locator(rowSel("qa-no"))).toHaveAttribute("data-paper-slot","13",{timeout:1500});
-  });
-  await capture("E02-02-requeue-result",[rowSel("qa-no"),historySel]);
-  await step("reveal restored synthetic performer",()=>p.locator(rowSel("qa-no")).scrollIntoViewIfNeeded({timeout:NATIVE}));
-  await capture("E02-02-restored-row",[rowSel("qa-no"),'.queueItem.paperSlotEmpty[data-paper-slot="10"]']);
+  finish();
+  const finalAssets=await step("verify original synthetic assets after dialogs",()=>assetEvidence(p));
+  journal.assetsAfter=finalAssets;persist();
+  await step("verify no asset changes",()=>expect(finalAssets).toEqual(assetsBefore));
+  await compareState("Final no on-air/no save invariant");
   journal.status="passed";
  }catch(e){
-  failed=e;journal.status="failed";journal.failure=String(e.stack||e).slice(0,12000);persist();
-  // No action retry; retain independent earlier observations and compact failure evidence.
-  try{write("E02-02-failure-geometry",await bounded(()=>measure(p,[activeSel,deckSel,liveSel,historySel,rowSel("qa-done"),rowSel("qa-no"),rowSel("qa-removed")])))}catch(x){journal.failureGeometryError=String(x)}
-  try{await bounded(()=>p.screenshot({path:path.join(OUT,"E02-02-failure.png"),mask:masks(),caret:"hide",timeout:NATIVE}))}catch(x){journal.failureScreenshotError=String(x)}
+  failed=e;journal.status="failed";journal.failure=String(e.stack||e).slice(0,12000);
+  if(journal.subcases.at(-1)?.status==="running")journal.subcases.at(-1).status="failed";
+  persist();
+  // No retry, no new application action. Capture final state and failure geometry independently.
+  try{journal.failureState=await bounded(()=>state(p));persist()}catch(x){journal.failureStateError=String(x)}
+  try{write("E02-03-failure-geometry",await bounded(()=>measure(p,[activeSel,menuSel,imSel,adPanelSel,hbPanelSel,hbSel,adSel])))}catch(x){journal.failureGeometryError=String(x)}
+  try{await bounded(()=>p.screenshot({path:path.join(OUT,"E02-03-failure.png"),mask:masks(),caret:"hide",timeout:NATIVE}))}catch(x){journal.failureScreenshotError=String(x)}
  }finally{
   persist();
   console.log("E02_RESULT "+JSON.stringify({status:journal.status,scenario:journal.scenario,source:SOURCE,host:HOST,
    completed:journal.steps.filter(s=>s.status==="passed").length,failed:journal.steps.filter(s=>s.status==="failed").map(s=>s.name),
-   observations:journal.observations.map(o=>o.name),errors:journal.errors,failure:journal.failure||null,
-   initialRevision:journal.baseline?.revision,moveRevision:journal.afterMove?.revision,
-   finalRevision:journal.afterRequeue?.revision,expectedRequeuePaper:journal.expectedRequeuePaper}));
+   observations:journal.observations.map(o=>o.name),subcases:journal.subcases,errors:journal.errors,failure:journal.failure||null,
+   baselineRevision:journal.baseline?.revision,lastRevision:journal.lastState?.revision,failureRevision:journal.failureState?.revision}));
  }
  if(failed)throw failed;
 });
