@@ -1,4 +1,4 @@
-// E02-03 only. Approved A0 Evidence-Gate Amendment v1.0.
+// E02-03 remaining only. Owner accepted initial menu and Before evidence from run 50450985734.
 // Preserve historical capture attempts in Git history. No application, CI YAML,
 // deployment or certification edits. No E01/E02-01/02 repeat, E02-04, E03/E04.
 const {test,expect}=require("@playwright/test");
@@ -140,12 +140,12 @@ async function buildFixture(p){
 
 
 
-test("E02-03 only: queued-row special menu and Intermission, graphic ad, House Band builder entry and Cancel",async({page:p,context})=>{
+test("E02-03 remaining only: After selection, Intermission, graphic ad and House Band dialog footprints and Cancel",async({page:p,context})=>{
  test.setTimeout(120000);
  const journal={scenario:"E02-03",source:SOURCE,host:HOST,scope:SCOPE,captureCommit:process.env.GITHUB_SHA||null,
   run:process.env.GITHUB_RUN_ID||null,attempt:process.env.GITHUB_RUN_ATTEMPT||null,playwright:require("@playwright/test/package.json").version,
   browser:"chromium",targetViewport:[1440,900],stepCeilingMs:LIMIT,nativeTimeoutMs:NATIVE,
-  priorPairsReused:39,limitedBL04Retained:true,fixture:"Reuse E02-02 synthetic fixture in SPLASH; qa-live ID is ordinary QUEUED row #1, no Start or on-air action.",
+  priorPairsReused:41,limitedBL04Retained:true,continuationOf:{run:50450985734,artifact:17294811453,acceptedPartialPairs:2},fixture:"Reuse E02-02 synthetic fixture in SPLASH; qa-live ID is ordinary QUEUED row #1, no Start or on-air action.",
   status:"incomplete",steps:[],observations:[],subcases:[],errors:[],warnings:[],dialogs:[],blocked:[]};
  let failed=null,baseline=null;
  const persist=()=>write("E02-03-summary",journal);
@@ -193,7 +193,9 @@ test("E02-03 only: queued-row special menu and Intermission, graphic ad, House B
  async function begin(name){journal.subcases.push({name,status:"running"});persist()}
  function finish(){journal.subcases.at(-1).status="passed";persist()}
  const row=p.locator(activeSel),trigger=row.locator(".qActionInsertSpecial"),menu=row.locator(".qSpecialMenu");
- const before=menu.getByRole("button",{name:"Before",exact:true}),after=menu.getByRole("button",{name:"After",exact:true});
+ // Stable existing title and class survive rerender and CSS-generated selected checkmark.
+ const before=menu.locator('button.qSpecialMenuPositionBtn[title="Insert the special slot before this row"]');
+ const after=menu.locator('button.qSpecialMenuPositionBtn[title="Insert the special slot after this row"]');
  const type=menu.getByRole("button",{name:"Intermission",exact:true});
  const hb=p.locator(hbSel),ad=p.locator(adSel);
  async function openModalCheck(id){
@@ -208,6 +210,9 @@ test("E02-03 only: queued-row special menu and Intermission, graphic ad, House B
   await click(name+" Cancel",p.locator("#"+cancelId));
   await step(name+" closed",()=>expect(p.locator("#"+id)).toBeHidden({timeout:NATIVE}));
   await capture(name+"-closed",selectors);
+  if(id==="hbBuildModal"){
+   journal.hbOuterEditorAfterCancel=await step("observe outer editor retained or closed after builder Cancel",()=>hb.locator("[data-inline-edit-root]").count());persist();
+  }
   await compareState(name+" after Cancel");
  }
  try{
@@ -234,35 +239,33 @@ test("E02-03 only: queued-row special menu and Intermission, graphic ad, House B
   const assetsBefore=await step("synthetic asset hashes before dialog inspection",()=>assetEvidence(p));
   journal.assetsBefore=assetsBefore;persist();expect(assetsBefore.every(a=>a.exists&&a.sha256.length===64)).toBe(true);
 
-  // One active-row Before/After route, ending in Intermission entry. No E01 blank slot.
-  await begin("active-row menu");
-  await click("queued row #1 Insert Special",trigger);
-  await step("verify position selection required",async()=>{
+  // Prior unselected/Before observations are accepted. Native menu opening is setup only.
+  // Direct After selection avoids repeating the prior Before activation or capture.
+  await begin("remaining active-row After selection");
+  await click("queued row #1 Insert Special (setup only)",trigger);
+  await step("verify stable unique position locators and required choice",async()=>{
    await expect(menu).toBeVisible({timeout:NATIVE});
    await expect(trigger).toHaveAttribute("aria-expanded","true",{timeout:1000});
+   expect(await before.count()).toBe(1);expect(await after.count()).toBe(1);
    await expect(before).toHaveAttribute("aria-pressed","false",{timeout:1000});
    await expect(after).toHaveAttribute("aria-pressed","false",{timeout:1000});
    expect(await menu.locator(".qSpecialMenuTypeBtn").allTextContents()).toEqual(["Intermission","House Band","All Star Jam","Graphic Ad","Video Ad"]);
    expect(await menu.locator(".qSpecialMenuTypeBtn:disabled").count()).toBe(5);
   });
-  await capture("E02-03-menu-unselected",[activeSel,menuSel]);
-  await click("Before choice",before);
-  await step("verify Before pressed, After released and types enabled",async()=>{
-   await expect(before).toHaveAttribute("aria-pressed","true",{timeout:1200});
-   await expect(after).toHaveAttribute("aria-pressed","false",{timeout:1200});
-   await expect(menu.locator(".qSpecialMenuHint")).toHaveText("Insert before this row",{timeout:1200});
-   expect(await menu.locator(".qSpecialMenuTypeBtn:enabled").count()).toBe(5);
-  });
-  await capture("E02-03-menu-before",[activeSel,menuSel]);
-  await click("After choice",after);
-  await step("verify After pressed and correct context",async()=>{
+  await compareState("Native menu opening setup");
+  await click("one native After choice",after);
+  await step("verify After pressed, Before released, context and all types enabled",async()=>{
+   expect(await before.count()).toBe(1);expect(await after.count()).toBe(1);
    await expect(after).toHaveAttribute("aria-pressed","true",{timeout:1200});
    await expect(before).toHaveAttribute("aria-pressed","false",{timeout:1200});
    await expect(menu.locator(".qSpecialMenuHint")).toHaveText("Insert after this row",{timeout:1200});
+   expect(await menu.locator(".qSpecialMenuTypeBtn").allTextContents()).toEqual(["Intermission","House Band","All Star Jam","Graphic Ad","Video Ad"]);
    expect(await menu.locator(".qSpecialMenuTypeBtn:enabled").count()).toBe(5);
+   expect(await menu.locator(".qSpecialMenuTypeBtn:disabled").count()).toBe(0);
   });
+  journal.selectedMenuAccessibility=await step("record selected menu accessibility snapshot",()=>menu.ariaSnapshot({timeout:NATIVE}));persist();
   await capture("E02-03-menu-after",[activeSel,menuSel]);
-  await compareState("Before/After selection");
+  await compareState("After selection");
   finish();
 
   await begin("Intermission dialog from selected active row");
@@ -273,7 +276,7 @@ test("E02-03 only: queued-row special menu and Intermission, graphic ad, House B
    await expect(p.locator("#btnImAdd")).toHaveText("Add After QA James Miller",{timeout:1200});
    await expect(p.locator("#btnImLive")).toHaveText("Go Live Now",{timeout:1200});
   });
-  await capture("E02-03-intermission-open",[imSel,activeSel,menuSel]);
+  await capture("E02-03-intermission-open",[imSel,imSel+" .modalBody",activeSel,menuSel]);
   await compareState("Intermission entry");
   await cancelModal("intermissionModal","btnImCancel","E02-03-intermission",[activeSel,menuSel,imSel]);
   // Menu's DOM may outlive internal close until rerender; record actual presence, not a fabricated closure.
@@ -287,7 +290,7 @@ test("E02-03 only: queued-row special menu and Intermission, graphic ad, House B
    await expect(p.locator("#adSource")).toHaveValue("upload",{timeout:1200});
    await expect(p.locator("#adLabel")).toHaveValue("QA Graphic Ad",{timeout:1200});
   });
-  await capture("E02-03-ad-open",[adPanelSel,adSel]);
+  await capture("E02-03-ad-open",[adPanelSel,adPanelSel+" .modalBody",adSel]);
   await compareState("Ad editor entry");
   await cancelModal("adModal","btnAdCancel","E02-03-ad",[adSel,adPanelSel]);
   finish();
@@ -307,12 +310,11 @@ test("E02-03 only: queued-row special menu and Intermission, graphic ad, House B
    await expect(p.locator("#btnHbBuildSave")).toHaveText("Save",{timeout:1200});
    expect(await p.locator("#hbBuildList .hbBuildRow").count()).toBeGreaterThan(0);
   });
-  await capture("E02-03-hb-builder-open",[hbPanelSel,hbSel]);
+  await capture("E02-03-hb-builder-open",[hbPanelSel,hbPanelSel+" .modalBody",hbSel]);
   await compareState("House Band builder entry");
   // Cancel may trigger a legacy outside-click save of the outer inline draft. Capture outcome then stop if state changes.
   await cancelModal("hbBuildModal","btnHbBuildCancel","E02-03-hb-builder",[hbSel,hbPanelSel]);
-  const inlineOpen=await step("observe outer editor retained or closed",()=>hb.locator("[data-inline-edit-root]").count());
-  journal.hbOuterEditorAfterCancel=inlineOpen;persist();
+  const inlineOpen=journal.hbOuterEditorAfterCancel;
   if(inlineOpen){
    await click("discard unchanged outer inline draft",hb.locator(".qActionCancel"));
    await step("verify outer editor closed",()=>expect(hb.locator("[data-inline-edit-root]")).toHaveCount(0,{timeout:NATIVE}));
@@ -330,6 +332,7 @@ test("E02-03 only: queued-row special menu and Intermission, graphic ad, House B
   persist();
   // No retry, no new application action. Capture final state and failure geometry independently.
   try{journal.failureState=await bounded(()=>state(p));persist()}catch(x){journal.failureStateError=String(x)}
+  try{journal.assetsAtFailure=await bounded(()=>assetEvidence(p));persist()}catch(x){journal.failureAssetError=String(x)}
   try{write("E02-03-failure-geometry",await bounded(()=>measure(p,[activeSel,menuSel,imSel,adPanelSel,hbPanelSel,hbSel,adSel])))}catch(x){journal.failureGeometryError=String(x)}
   try{await bounded(()=>p.screenshot({path:path.join(OUT,"E02-03-failure.png"),mask:masks(),caret:"hide",timeout:NATIVE}))}catch(x){journal.failureScreenshotError=String(x)}
  }finally{
