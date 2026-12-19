@@ -1,86 +1,93 @@
-// Capture only: no app patch, no production navigation, no certification rerun.
+// E02-01 only. Approved A0 Evidence-Gate Amendment v1.0.
+// Preserve historical capture attempts in Git history. No application, CI YAML,
+// deployment or certification edits. No E01 retry, no E02-02/03/04, E03/E04.
 const {test,expect}=require("@playwright/test");
 const fs=require("node:fs"),path=require("node:path");
-const {addPerformerFromFirstOpenSlot,startNextPerformer,openOperatorAdvancedSettings,openSoundboardSettings}=require("./omjn-test-helpers");
-// Capture-local UI helper, identical operations to the private pinned helper; do not modify source tests.
-async function openBlankSpecialMenu(slot){
-  await slot.getByRole("button", { name: "Insert special after this open slot" }).click();
-  const menu = slot.locator(".qSpecialMenu");
-  await expect(menu).toBeVisible();
-  return menu;
-}
-const {stamp,nativeAudioProbe,playAndStop,cacheRecords}=require("./hosting-probes");
-const origin="http://127.0.0.1:3010",base=origin+"/OpenMicAndJamNight/TEST/",scope="openmicandjamnight-test";
 const OUT=process.env.OMJN_CAPTURE_OUT;
 if(!OUT||!path.isAbsolute(OUT))throw Error("Missing isolated evidence directory");
 fs.mkdirSync(OUT,{recursive:true});
-const write=(name,data)=>fs.writeFileSync(path.join(OUT,name+".json"),JSON.stringify(data,null,2)+"\n");
-const active=p=>expect(p.locator("body")).toHaveAttribute("data-operator-ownership","active");
-const source="6a6d60830f68df242c5fcadb0acb178aabeb9058";
-const controls='button,input,select,textarea,a[href],summary,[role="button"],[role="separator"],[draggable="true"],label.fileButton,[tabindex]';
-const geometry='#leftCard,.rightGrid,.rightGrid>.card,.queueItem,.qMain,.qActions,.qActionGrid,.qMoveColumn,.qDeleteColumn,.qExpander,.operatorUtilityToolbar,.paperSlotToolbar,#statusBanner,#queueUndoNotice,#timerLine,.timerAdjustRow,.modalOverlay,.settingsPanel,#lastCallPrompt,#sbStickyHeader,#sbRow2,#sbRow3,#sbPads,.sbPadWrap,#sbSplitHandle,#sbSidePane,#vMainCard,#vMediaPane,#adLayer,#hbLineup';
-function tone(freq=440){
- const n=8000*12,b=Buffer.alloc(44+n*2);
- b.write("RIFF");b.writeUInt32LE(b.length-8,4);b.write("WAVEfmt ",8);b.writeUInt32LE(16,16);b.writeUInt16LE(1,20);b.writeUInt16LE(1,22);b.writeUInt32LE(8000,24);b.writeUInt32LE(16000,28);b.writeUInt16LE(2,32);b.writeUInt16LE(16,34);b.write("data",36);b.writeUInt32LE(n*2,40);
- for(let i=0;i<n;i++)b.writeInt16LE(Math.round(12000*Math.sin(i*2*Math.PI*freq/8000)),44+i*2);
- return b;
+const write=(name,obj)=>fs.writeFileSync(path.join(OUT,name+".json"),JSON.stringify(obj,null,2)+"\n");
+const SOURCE="6a6d60830f68df242c5fcadb0acb178aabeb9058";
+const HOST="c3c56e9a2efa67973799e2392daed25fa155e051";
+const SCOPE="openmicandjamnight-test";
+const BASE="http://127.0.0.1:3010/OpenMicAndJamNight/TEST/";
+const START=1440, HEIGHT=900;
+const LIMIT=5000, NATIVE=4500;
+const activeSel='.queueItem[data-id="qa-next"]';
+const blankSel='.queueItem.paperSlotEmpty[data-paper-slot="5"]';
+const originalName="QA Sarah Davis — long performer name for geometry";
+const editedName=originalName+" — E02-01 Enter QA";
+// Scope compact diagnostics to this test only. Existing workflow remains byte-identical.
+// No continuous trace/screencast: preserve named screenshots, geometry and real action errors.
+test.use({viewport:{width:START,height:HEIGHT},actionTimeout:NATIVE,navigationTimeout:NATIVE,
+  trace:"off",screenshot:"off",acceptDownloads:false,serviceWorkers:"block"});
+async function bounded(fn){
+ let timer;
+ try{return await Promise.race([Promise.resolve().then(fn),
+   new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error("5000ms diagnostic step ceiling exceeded")),LIMIT)})]);}
+ finally{clearTimeout(timer);}
 }
-async function prepare(context,control={offline:false,requests:0}){
- const errors=[],consoleWarnings=[],blocked=new Set(),dialogs=[],approvedDialogs=new Map();
- context.on("page",p=>{
-  p.on("pageerror",e=>errors.push({page:p.url(),message:e.message}));
-  p.on("console",m=>{if(["warning","error"].includes(m.type()))consoleWarnings.push({page:p.url(),type:m.type(),message:m.text().slice(0,500)})});
-  p.on("dialog",async d=>{const expected=approvedDialogs.get(p);const approved=!!expected&&expected.test(d.message())&&d.type()==="confirm";if(approved)approvedDialogs.delete(p);dialogs.push({type:d.type(),message:d.message(),approved});if(approved)await d.accept();else await d.dismiss()});
+async function state(p){
+ return p.evaluate(()=>{
+  const s=OMJN.loadState();
+  return {source:OMJN.getLoadedReleaseSource(),scope:OMJN.appScope,
+    phase:s.phase,revision:s.stateRevision,current:s.currentSlotId,
+    baseDurationMs:s.timer?.baseDurationMs,queue:s.queue.map(q=>({id:q.id,name:q.displayName,
+      type:q.slotTypeId,paper:q.paperSlotNumber??null,after:q.afterPaperSlotNumber??null,
+      status:q.status,placeholder:!!q.isPlaceholder,noShow:!!q.noShow,removed:!!q.queueRemoved}))};
  });
- await context.route("**/*",async r=>{
-  const u=new URL(r.request().url());
-  if(u.href===base+"soundboard_manifest.json"){
-   if(control.offline)return r.abort();
-   return r.fulfill({json:{categories:[{label:"QA Crowd",sounds:[{name:"Cache Probe.wav",mimeType:"audio/wav",url:"./cache-probe.wav",modifiedTime:"capture-v1"},{name:"Applause.wav",mimeType:"audio/wav",url:"./applause.wav"},{name:"Crowd Cheer.wav",mimeType:"audio/wav",url:"./crowd.wav"}]},{label:"QA Effects",sounds:[{name:"Rimshot.wav",mimeType:"audio/wav",url:"./rimshot.wav"},{name:"Unavailable.wav",mimeType:"audio/wav",url:"./missing.wav"}]}]}});
-  }
-  if(u.origin===origin&&["cache-probe.wav","applause.wav","crowd.wav","rimshot.wav","missing.wav"].some(n=>u.pathname===new URL(n,base).pathname)){
-   control.requests++;if(control.offline||u.pathname.endsWith("missing.wav"))return r.abort();
-   return r.fulfill({contentType:"audio/wav",body:tone(u.pathname.endsWith("rimshot.wav")?660:440)});
-  }
-  if(u.origin===origin&&(u.pathname.startsWith("/OpenMicAndJamNight/TEST/")||u.pathname==="/OpenMicAndJamNight/"))return r.continue();
-  blocked.add(u.origin+u.pathname);
-  if(u.hostname==="embed.music.apple.com"||u.hostname==="open.spotify.com")return r.fulfill({contentType:"text/html",body:"<!doctype html><title>Synthetic provider placeholder</title><p>QA placeholder; provider playback not tested.</p>"});
-  return r.abort();
- });
- return {errors,consoleWarnings,blocked,dialogs,control,approvedDialogs};
 }
-async function open(context,name,width=1440,height=900){
- const p=await context.newPage();await p.setViewportSize({width,height});await p.goto(base+name+".html");await stamp(p);return p;
-}
-async function capture(p,name,groups,fixture){
- await stamp(p);
- // Read only: distinguish rendered geometry from actual in-viewport and unobstructed controls.
- const data=await p.evaluate(({controls,geometry})=>{
+// Read-only geometry; top hit must be target or a descendant, not an ancestor.
+// Report per-control intersection separately from actual unobstructed sampled points.
+async function measure(p,selectors){
+ return p.evaluate(selectors=>{
   const round=n=>Math.round(n*100)/100;
   const rect=e=>{const r=e.getBoundingClientRect();return {x:round(r.x),y:round(r.y),w:round(r.width),h:round(r.height),right:round(r.right),bottom:round(r.bottom)}};
-  function info(e){
-   const r=rect(e),cs=getComputedStyle(e);
-   const rendered=!!(r.w&&r.h&&e.getClientRects().length&&cs.visibility!=="hidden"&&cs.display!=="none"&&!e.closest("[hidden]"));
-   const inViewport=rendered&&r.right>0&&r.bottom>0&&r.x<innerWidth&&r.y<innerHeight;
-   const centerX=Math.max(0,Math.min(innerWidth-1,r.x+r.w/2)),centerY=Math.max(0,Math.min(innerHeight-1,r.y+r.h/2));
-   const hit=inViewport?document.elementFromPoint(centerX,centerY):null;
-   const clipping=[];for(let a=e.parentElement;a;a=a.parentElement){const c=getComputedStyle(a),ar=rect(a);if((/(hidden|clip|auto|scroll)/.test(c.overflowX)&& (r.x<ar.x-1||r.right>ar.right+1))||(/(hidden|clip|auto|scroll)/.test(c.overflowY)&&(r.y<ar.y-1||r.bottom>ar.bottom+1)))clipping.push(a.id||a.className?.toString().slice(0,120)||a.tagName);}
-   return {tag:e.tagName,id:e.id||null,classes:typeof e.className==="string"?e.className:"",role:e.getAttribute("role"),name:(e.getAttribute("aria-label")||e.getAttribute("title")||e.textContent||"").trim().slice(0,160),row:e.closest("[data-id]")?.dataset.id||null,paper:e.closest("[data-paper-slot]")?.dataset.paperSlot||null,disabled:!!e.disabled||e.getAttribute("aria-disabled")==="true"||!!e.closest("[inert]"),tabIndex:e.tabIndex,focused:e===document.activeElement,rendered,inViewport,centerUnobstructed:!!(hit&&(e===hit||e.contains(hit)||hit.contains(e))),clipping,rect:r,client:[e.clientWidth,e.clientHeight],scroll:[e.scrollWidth,e.scrollHeight],font:cs.fontSize,overflow:[cs.overflowX,cs.overflowY]};
-  }
-  const s=OMJN.loadState();
-  return {url:location.href,scope:OMJN.appScope,source:OMJN.getLoadedReleaseSource(),viewport:[innerWidth,innerHeight],devicePixelRatio,visibility:document.visibilityState,theme:document.body.getAttribute("data-workspace-theme"),ownership:document.body.getAttribute("data-operator-ownership"),phase:s.phase,revision:s.stateRevision,current:s.currentSlotId,timer:OMJN.computeTimer(s),stateCounts:{queue:s.queue.length,active:s.queue.filter(x=>x.status==="QUEUED"&&!x.isPlaceholder).length},document:[document.documentElement.scrollWidth,document.documentElement.scrollHeight],activeElement:document.activeElement?.id||document.activeElement?.className,controls:[...document.querySelectorAll(controls)].map(info),geometry:[...document.querySelectorAll(geometry)].map(info)};
- },{controls,geometry});
- expect(data.scope).toBe(scope);expect(data.source).toBe(source);
- const masks=[p.locator("#sbApiKey"),p.locator("#sbFolder")];
- await p.screenshot({path:path.join(OUT,name+".png"),mask:masks,animations:"allow",caret:"hide"});
- write(name,{groups,fixture,browser:"chromium",...data});
- const panels=data.geometry.filter(x=>["leftCard","timerLine","sbRow2","sbSidePane","sbPads","vMainCard"].includes(x.id)||x.classes==="rightGrid").map(x=>[x.id||x.classes,x.rect.w,x.rect.h]);
- const rows=data.geometry.filter(x=>x.classes.includes("queueItem")&&x.rendered&&!x.classes.includes("isEditing"));
- const essential=data.controls.filter(x=>["btnStart","btnPauseResume","btnEnd","btnUndo","btnRedo","btnViewerTimerToggle","sbStopAll","sbStart","sbEnd"].includes(x.id)).map(x=>[x.id,x.rendered,x.inViewport,x.centerUnobstructed]);
- console.log("CAPTURE "+JSON.stringify({name,groups,viewport:data.viewport,phase:data.phase,theme:data.theme,ownership:data.ownership,controls:data.controls.length,rendered:data.controls.filter(x=>x.rendered).length,inViewport:data.controls.filter(x=>x.inViewport).length,doc:data.document,panels,rows:rows.slice(0,4).map(x=>[x.row,x.rect.h]),essential}));
- return data;
+  const desc=e=>e?{tag:e.tagName,id:e.id||null,classes:typeof e.className==="string"?e.className:"",
+    row:e.closest("[data-id]")?.dataset.id??null,paper:e.closest("[data-paper-slot]")?.dataset.paperSlot??null}:null;
+  const info=e=>{
+   const r=rect(e),c=getComputedStyle(e),ancestors=[];
+   const rendered=!!(r.w&&r.h&&e.getClientRects().length&&c.visibility!=="hidden"&&c.display!=="none"&&!e.closest("[hidden]"));
+   let x1=Math.max(0,r.x),y1=Math.max(0,r.y),x2=Math.min(innerWidth,r.right),y2=Math.min(innerHeight,r.bottom);
+   for(let a=e.parentElement;a;a=a.parentElement){
+    const ac=getComputedStyle(a),ar=a.getBoundingClientRect();
+    const ax=/^(hidden|clip|auto|scroll|overlay)$/.test(ac.overflowX),ay=/^(hidden|clip|auto|scroll|overlay)$/.test(ac.overflowY);
+    if(ax){x1=Math.max(x1,ar.left+a.clientLeft);x2=Math.min(x2,ar.left+a.clientLeft+a.clientWidth)}
+    if(ay){y1=Math.max(y1,ar.top+a.clientTop);y2=Math.min(y2,ar.top+a.clientTop+a.clientHeight)}
+    if(ax||ay||a.id==="queue"||a.classList.contains("queueItem"))ancestors.push({...desc(a),rect:rect(a),
+      overflow:[ac.overflowX,ac.overflowY],scroll:[a.scrollLeft,a.scrollTop],
+      client:[a.clientWidth,a.clientHeight],extent:[a.scrollWidth,a.scrollHeight],
+      opacity:ac.opacity,position:ac.position,zIndex:ac.zIndex,pointerEvents:ac.pointerEvents});
+   }
+   const points=[];
+   if(rendered&&x2>x1&&y2>y1)for(const fx of [.2,.5,.8])for(const fy of [.2,.5,.8]){
+    const x=x1+(x2-x1)*fx,y=y1+(y2-y1)*fy,hit=document.elementFromPoint(x,y);
+    points.push({x:round(x),y:round(y),recipient:desc(hit),receives:!!(hit&&(e===hit||e.contains(hit)))});
+   }
+   return {...desc(e),name:(e.getAttribute("aria-label")||e.getAttribute("title")||e.textContent||"").trim().slice(0,100),
+     role:e.getAttribute("role"),type:e.getAttribute("type"),disabled:!!e.disabled||e.getAttribute("aria-disabled")==="true"||!!e.closest("[inert]"),
+     focused:e===document.activeElement,tabIndex:e.tabIndex,rendered,rect:r,
+     inViewport:rendered&&r.right>0&&r.bottom>0&&r.x<innerWidth&&r.y<innerHeight,
+     clippedIntersection:{x:round(x1),y:round(y1),w:round(Math.max(0,x2-x1)),h:round(Math.max(0,y2-y1))},
+     sampleReceives:points.filter(p=>p.receives).length,points,ancestors,
+     client:[e.clientWidth,e.clientHeight],content:[e.scrollWidth,e.scrollHeight],font:c.fontSize,
+     pointerEvents:c.pointerEvents,overflow:[c.overflowX,c.overflowY]};
+  };
+  const rows=selectors.flatMap(selector=>Array.from(document.querySelectorAll(selector)).map(row=>({
+    selector,row:info(row),controls:Array.from(row.querySelectorAll("button,input,select,textarea,[draggable=true],[role=button]")).map(info)
+  })));
+  const a=document.activeElement;
+  return {source:OMJN.getLoadedReleaseSource(),scope:OMJN.appScope,viewport:[innerWidth,innerHeight],
+    document:[document.documentElement.scrollWidth,document.documentElement.scrollHeight],windowScroll:[scrollX,scrollY],
+    queueScroll:[document.querySelector("#queue")?.scrollLeft,document.querySelector("#queue")?.scrollTop],
+    ownership:document.body.dataset.operatorOwnership,theme:document.body.dataset.workspaceTheme,
+    phase:OMJN.loadState().phase,revision:OMJN.loadState().stateRevision,
+    focus:{...desc(a),type:a?.getAttribute("type")??null,insideEditor:!!a?.closest("[data-inline-edit-root]")},
+    rows};
+ },selectors);
 }
-async function fixture(p){
+
+async function buildFixture(p){
  const videoSource=fs.readFileSync(path.join(__dirname,"omjn-special-slots.spec.js"),"utf8");
  const video64=videoSource.match(/await setup\(page,"(GkXf[^"]+)"\)/)?.[1];if(!video64)throw Error("Pinned synthetic VP8 fixture missing");
  const result=await p.evaluate(async video64=>{
@@ -111,150 +118,132 @@ async function fixture(p){
   ];
   return s;
  },video64);
- await importState(p,result);return result;
+ return result;
 }
-async function importState(p,s){
- // Use the actual validated JSON import transaction; no replacing storage API or renderer.
- await p.locator("#importFile").setInputFiles({name:"a0-fixture.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(s))});
- await expect.poll(()=>p.evaluate(()=>OMJN.loadState().showTitle)).toBe(s.showTitle);
- await expect.poll(()=>p.evaluate(()=>OMJN.loadState().phase)).toBe(s.phase);
-}
-async function recordDiagnostics(name,d){
- write(name,{errors:d.errors,consoleWarnings:d.consoleWarnings,blocked:[...d.blocked],dialogs:d.dialogs,fixtureAudioRequests:d.control.requests});
- expect(d.errors,"unexpected runtime exceptions").toEqual([]);
-}
-async function theme(p,value){
- await openOperatorAdvancedSettings(p);await p.locator("#workspaceTheme").selectOption(value);
- await expect(p.locator("body")).toHaveAttribute("data-workspace-theme",value);
- await p.locator("#btnCloseSettings").click();
-}
-async function enable(p){if(await p.locator("#sbEnableBtn").isVisible())await p.locator("#sbEnableBtn").click();await expect(p.locator("#sbEnable")).toBeHidden({timeout:15000});}
-test("BL-01–05,13: actual Operator queue, geometry, legacy inline controls, settings and alerts",async({browser})=>{
- test.setTimeout(180000);
- const ctx=await browser.newContext({viewport:{width:1440,height:900},timezoneId:"America/Chicago",acceptDownloads:true});
- const d=await prepare(ctx);let p;
+
+
+test("E02-01 only: shallow Operator row reveal, inline editor reachability and focused Enter",async({page:p,context},testInfo)=>{
+ test.setTimeout(120000);
+ const journal={scenario:"E02-01",source:SOURCE,host:HOST,scope:SCOPE,captureCommit:process.env.GITHUB_SHA||null,
+  run:process.env.GITHUB_RUN_ID||null,attempt:process.env.GITHUB_RUN_ATTEMPT||null,
+  playwright:require("@playwright/test/package.json").version,browser:"chromium",targetViewport:[1536,322],
+  stepCeilingMs:LIMIT,nativeTimeoutMs:NATIVE,priorPairsReused:22,limitedBL04Retained:true,
+  status:"incomplete",steps:[],observations:[],errors:[],warnings:[],dialogs:[],blocked:[]};
+ let startApproved=false,failed=null;
+ function persist(){write("E02-01-summary",journal)}
+ persist();
+ p.on("pageerror",e=>{journal.errors.push(String(e.message).slice(0,1500));persist()});
+ p.on("console",m=>{if(["warning","error"].includes(m.type())&&journal.warnings.length<50)journal.warnings.push({type:m.type(),message:m.text().slice(0,400)})});
+ p.on("dialog",async d=>{
+  const ok=startApproved&&d.type()==="confirm"&&/^Start now:/.test(d.message());
+  startApproved=false;journal.dialogs.push({type:d.type(),message:d.message().slice(0,500),approved:ok});
+  if(ok)await d.accept();else await d.dismiss();
+  persist();
+ });
+ async function step(name,fn){
+  const t=Date.now(),r={name,startedAt:new Date(t).toISOString(),status:"running"};
+  journal.steps.push(r);persist();
+  try{
+   const value=await bounded(fn);
+   if(journal.errors.length)throw Error("Unexpected page exception; stop on material failure");
+   if(journal.dialogs.some(d=>!d.approved))throw Error("Unexpected native dialog; stop on material failure");
+   r.status="passed";return value;
+  }catch(e){r.status="failed";r.error=String(e.stack||e).slice(0,12000);throw e}
+  finally{r.durationMs=Date.now()-t;persist();console.log("E02_STEP "+JSON.stringify(r))}
+ }
+ const masks=()=>[p.locator("#sbApiKey"),p.locator("#sbFolder")];
+ async function capture(name,selectors){
+  const data=await step(name+" geometry",()=>measure(p,selectors));
+  expect(data.source).toBe(SOURCE);expect(data.scope).toBe(SCOPE);expect(data.viewport).toEqual([1536,322]);
+  write(name,data);
+  const brief={name,focus:data.focus,scroll:data.windowScroll,queueScroll:data.queueScroll,revision:data.revision,
+   rows:data.rows.map(r=>({selector:r.selector,rect:r.row.rect,controls:r.controls.filter(c=>c.rendered).map(c=>({
+     name:c.name,classes:c.classes,rect:c.rect,disabled:c.disabled,inViewport:c.inViewport,sampleReceives:c.sampleReceives,
+     client:c.client,content:c.content}))}))};
+  journal.observations.push(brief);persist();
+  console.log("E02_OBSERVATION "+JSON.stringify(brief));
+  await step(name+" screenshot",()=>p.screenshot({path:path.join(OUT,name+".png"),mask:masks(),caret:"hide",timeout:NATIVE}));
+  return data;
+ }
+ const row=p.locator(activeSel),blank=p.locator(blankSel);
+ const edit=row.getByRole("button",{name:"Edit",exact:true});
+ const add=blank.getByRole("button",{name:"Add Performer",exact:true});
+ const name=row.locator("[data-inline-edit-root] input[type='text']").first();
+ const save=row.locator(".qDeleteColumn .qActionSave");
+ const cancel=row.locator(".qDeleteColumn .qActionCancel");
  try{
-  p=await open(ctx,"operator");await active(p);await fixture(p);
-  // Reuse the original thirteen verified PNG/JSON pairs; only collect outstanding observations.
-  console.log("REUSE baseline run 50435543979 artifact 17287796976: 13 verified capture pairs; source and hosted inputs unchanged.");
-  // Accept only the expected native Start guard in the disposable profile.
-  d.approvedDialogs.set(p,/^Start now:/);
-  await p.locator("#btnStart").click();await expect(p.locator("#statusBanner")).toContainText("Phase: LIVE");
-  await p.locator(".queueItem[data-id='qa-next']").scrollIntoViewIfNeeded();
-  await p.locator(".queueItem[data-id='qa-next']").hover();
-  // Attempt 2 (50436949909, artifact 17288348039) independently retained the nine new capture pairs,
-  // eighteen reachability observations, both Escape assertions, blank-fill Undo/Redo and House Band queue.
-  // They are not rerun merely to turn an earlier failed capture into a green result.
-  console.log("REUSE run 50436949909 artifact 17288348039: successful Escape, reachability, blank-fill, Undo/Redo, completed and House Band observations; private helper failure retained.");
-  await p.setViewportSize({width:1440,height:900});
-  const menu=await openBlankSpecialMenu(p.locator(".paperSlotEmpty").first());await capture(p,"BL04-insert-special-menu",["BL-04"],"real special menu on blank slot");
-  await menu.getByRole("button",{name:"Intermission",exact:true}).click();await expect(p.locator("#intermissionModal")).toBeVisible();await capture(p,"BL04-intermission-editor",["BL-04"],"existing intermission dialog");await p.locator("#btnImCancel").click();
-  const hbMenu=await openBlankSpecialMenu(p.locator(".paperSlotEmpty").first());await hbMenu.getByRole("button",{name:"House Band",exact:true}).click();await expect(p.locator("#hbBuildModal")).toBeVisible();await capture(p,"BL04-house-band-builder",["BL-04"],"actual House Band builder with synthetic categories");await p.locator("#btnHbBuildCancel").click();
-  const a=p.locator(".queueItem[data-id='qa-ad']");await a.locator(".qActionEdit").click();await expect(p.locator("#adModal")).toBeVisible();await capture(p,"BL04-ad-editor",["BL-04","BL-08"],"existing graphic ad editor with synthetic upload");await p.locator("#btnAdCancel").click();
-  await p.locator("#btnSettings").click();
-  for(const tab of ["viewer","timer","visualizer","crowd","advanced"]){
-   await p.locator('.settingsTabBtn[data-tab="'+tab+'"]').click();await expect(p.locator('.settingsPanel[data-panel="'+tab+'"]')).toBeVisible();
-   await capture(p,"BL05-settings-"+tab,["BL-05"],"existing settings tab; synthetic profile");
-  }
-  await p.locator("#btnSiteUpdateCheckNow").click();await capture(p,"BL05-release-diagnostics",["BL-05","BL-12"],"force-check pinned local release; not a public request");
-  await p.locator("#btnCloseSettings").click();await p.locator("#btnCrowdEditToggle").click();await expect(p.locator("#crowdEditorModal")).toBeVisible();await capture(p,"BL05-crowd-editor",["BL-05"],"existing crowd editor");await p.locator("#btnCrowdEditorClose").click();
-  await openOperatorAdvancedSettings(p);await p.locator("#btnLastCallShowNow").click();await capture(p,"BL05-last-call",["BL-05"],"explicit synthetic Last Call trigger; may coexist with Settings");await p.locator("#btnCloseSettings").click();
-  await recordDiagnostics("operator-diagnostics",d);
- }finally{await ctx.close()}
-});
-test("BL-06–12: actual multi-window cues, Viewer scenes, synthetic media and Soundboard",async({browser})=>{
- test.setTimeout(180000);
- const ctx=await browser.newContext({timezoneId:"America/Chicago"}),control={offline:false,requests:0};
- const d=await prepare(ctx,control);await nativeAudioProbe(ctx);
- try{
-  const op=await open(ctx,"operator");await active(op);let f=await fixture(op);
-  const v=await open(ctx,"viewer",1920,1080),sb=await open(ctx,"soundboard",1440,900);
-  await enable(sb);await expect(sb.locator("#sbPads")).toContainText("Cache Probe");
-  await capture(v,"BL07-viewer-splash",["BL-07","BL-09"],"populated actual Splash roster");
-  d.approvedDialogs.set(op,/^Start now:/);
-  await op.locator("#btnStart").click();await expect(op.locator("#statusBanner")).toContainText("Phase: LIVE");await expect(v.locator("#nowName")).toContainText("QA James Miller");await expect(sb.locator("#sbNow")).toContainText("QA James Miller");
-  await capture(v,"BL06-viewer-live",["BL-06","BL-09"],"live synthetic image performer");
-  for(const [w,h] of [[2560,1440],[3840,2160],[2560,1080],[1024,768],[430,932]]){
-   await v.setViewportSize({width:w,height:h});await capture(v,"viewer-"+w+"x"+h,["BL-09"],"actual live composition; logical viewport, not physical fullscreen");
-  }
-  await v.setViewportSize({width:1920,height:1080});
-  await op.locator("#btnPauseResume").click();await expect(op.locator("#statusBanner")).toContainText("Phase: PAUSED");
-  await capture(v,"BL06-viewer-paused",["BL-06"],"actual pause");
-  await op.locator("#btnPauseResume").click();
-  // Use actual JSON import with explicit timing anchors, not arbitrary DOM class injection.
-  async function scene(label,id,remainingMs,paused=false){
-   const s=await op.evaluate(()=>OMJN.loadState());s.showTitle="A0 "+label;s.phase=paused?"PAUSED":"LIVE";s.currentSlotId=id;
-   const slot=s.queue.find(q=>q.id===id);if(!slot||slot.status!=="QUEUED")throw Error("Missing eligible synthetic scene slot "+id);
-   const ad=slot.slotTypeId.startsWith("ad_"),untimed=slot.slotTypeId==="allstarjam";
-   const duration=ad||untimed?0:600000;s.timer={running:!paused&&!ad,startedAt:paused||ad?null:Date.now(),pausedAt:paused?Date.now():null,elapsedMs:ad||untimed?0:duration-remainingMs,baseDurationMs:duration};
-   await importState(op,s);await expect.poll(()=>v.evaluate(()=>OMJN.loadState().showTitle)).toBe(s.showTitle);await expect.poll(()=>sb.evaluate(()=>OMJN.loadState().showTitle)).toBe(s.showTitle);
-  }
-  const timing=[];
-  for(const [label,remaining,cue] of [["warn",75000,"cue-warn"],["final",20000,"cue-final"],["overtime",-5000,"cue-overtime"]]){
-   await scene(label,"qa-live",remaining);await expect(v.locator("#vMainCard")).toHaveClass(new RegExp(cue));
-   await capture(op,"BL06-operator-"+label,["BL-05","BL-06","BL-12"],"validated imported canonical timer anchor");
-   await capture(v,"BL06-viewer-"+label,["BL-06"],"same timer anchor and actual Viewer cue");
-   await capture(sb,"BL06-soundboard-"+label,["BL-06","BL-12"],"same timer anchor; existing cue behavior");
-   const samples=[];
-   for(let i=0;i<10;i++){
-    samples.push(await Promise.all([op,v,sb].map(p=>p.evaluate(()=>{
-     const s=OMJN.loadState(),e=document.querySelector("#vMainCard,#timerLine,#sbTimer");
-     return {page:location.pathname,now:Date.now(),monotonic:performance.timeOrigin+performance.now(),visibility:document.visibilityState,revision:s.stateRevision,current:s.currentSlotId,timer:OMJN.computeTimer(s),className:e?.className,animations:e?.getAnimations({subtree:true}).map(a=>({name:a.animationName||a.id,currentTime:a.currentTime,startTime:a.startTime,timing:a.effect?.getComputedTiming()})),pseudo:e?{name:getComputedStyle(e,"::after").animationName,duration:getComputedStyle(e,"::after").animationDuration,delay:getComputedStyle(e,"::after").animationDelay}:null};
-    }))));
-    await new Promise(resolve=>setTimeout(resolve,120));
-   }
-   timing.push({label,samples});
-   if(await op.locator("#timerUpModal").isVisible()){await capture(op,"BL05-timer-up-dialog",["BL-05","BL-06"],"actual overtime reminder");await op.locator("#btnTimerUpDismiss").click()}
-  }
-  write("BL06-warning-timing",timing);
-  console.log("WARNING_SAMPLES "+JSON.stringify(timing.map(x=>({label:x.label,count:x.samples.length,first:x.samples[0].map(p=>({page:p.page,className:p.className,revision:p.revision,remaining:p.timer.remainingMs,overtime:p.timer.overtimeMs,animations:p.animations?.map(a=>a.name),pseudo:p.pseudo}))}))));
-  for(const [label,id] of [["houseband","qa-hb"],["intermission","qa-im"],["allstar","qa-jam"],["graphic-ad","qa-ad"]]){
-   await scene(label,id,300000);
-   if(label==="graphic-ad"){await expect(v.locator("#adLayer")).toBeVisible();await expect.poll(()=>v.locator("#adImg").evaluate(e=>e.complete&&e.naturalWidth===640)).toBe(true);}
-   await capture(v,"BL07-"+label,[label==="graphic-ad"?"BL-08":"BL-07"],"actual special-slot presentation via validated import");
-  }
-  await scene("video-ad","qa-video",0);
-  await expect.poll(()=>v.locator("#adVideo").evaluate(e=>e.videoWidth)).toBe(32);
-  const clip=await v.locator("#adVideo").evaluate(e=>({width:e.videoWidth,height:e.videoHeight,duration:e.duration,time:e.currentTime,paused:e.paused,muted:e.muted,loop:e.loop}));write("BL08-video-native",clip);
-  await capture(v,"BL08-video-ad",["BL-08"],"real native VP8 from pinned synthetic fixture; no external media");
-  await expect.poll(()=>op.evaluate(()=>OMJN.loadState().phase),{timeout:15000}).toBe("SPLASH");
-  await capture(v,"BL08-video-ended",["BL-08"],"actual ended-to-Splash transition");
-  // Return to an ordinary live performer before remote commands.
-  await scene("remote","qa-live",300000);
-  const standby=await open(ctx,"operator");await expect(standby.locator("body")).toHaveAttribute("data-operator-ownership","standby");
-  await capture(standby,"BL12-standby",["BL-12","BL-05"],"native ownership standby");
-  const before=await op.evaluate(()=>OMJN.loadState().timer.baseDurationMs);
-  await sb.locator("#sbPlus30").click();await expect.poll(()=>op.evaluate(()=>OMJN.loadState().timer.baseDurationMs)).toBe(before+30000);
-  await capture(sb,"BL12-remote-ack",["BL-12"],"actual remote +30 command acknowledged by owner");
-  await playAndStop(sb);const cache=await cacheRecords(sb);expect(cache.length).toBeGreaterThanOrEqual(1);
-  expect(cache.some(x=>x.sha256===x.actual)).toBe(true);
-  for(const [w,h] of [[1440,900],[1536,500],[1536,322],[960,1080]]){
-   await sb.setViewportSize({width:w,height:h});await capture(sb,"soundboard-"+w+"x"+h,["BL-10"],"native enabled synthetic catalog; baseline visibility, not future redesign");
-  }
-  await sb.setViewportSize({width:1440,height:900});await sb.locator("#sbSearch").fill("rimshot");await capture(sb,"BL10-search",["BL-10"],"actual search result and existing pad controls");await sb.locator("#sbSearchClear").click();
-  await sb.locator("#sbSplitHandle").focus();await sb.keyboard.press("ArrowLeft");await capture(sb,"BL10-splitter-keyboard",["BL-10","BL-14"],"native keyboard splitter");
-  await sb.locator("#sbCompactToggle").check();await sb.locator("#sbStickyRow2Toggle").check();await capture(sb,"BL13-customized-soundboard",["BL-13"],"existing compact and sticky preferences");
-  await theme(op,"light");await expect(sb.locator("body")).toHaveAttribute("data-workspace-theme","light");
-  const preferences=await sb.evaluate(()=>Object.fromEntries(["sb.ui.v1","sb.embedWidth.v1","soundboard.masterVol.v1","workspace.appearance.v1"].map(k=>[k,localStorage.getItem(OMJN.scopedKey(k))])));
-  write("BL13-existing-preferences",preferences);
-  control.offline=true;await sb.reload();await stamp(sb);await enable(sb);await expect(sb.locator("body")).toHaveAttribute("data-workspace-theme","light");
-  const requests=control.requests;await playAndStop(sb);expect(control.requests).toBe(requests);
-  await capture(sb,"BL11-offline-cached-audio",["BL-11","BL-13","BL-14"],"actual verified cached audio after reload; catalog and audio blocked, not full shell offline");
-  write("BL11-cache-evidence",await cacheRecords(sb));
-  await capture(v,"BL13-viewer-independent",["BL-13"],"Viewer after shared workspace appearance change");
-  await recordDiagnostics("multiwindow-diagnostics",d);
- }finally{await ctx.close()}
-});
-test("BL-14: actual touch/reduced-motion baseline with narrow controls and keyboard focus",async({browser})=>{
- test.setTimeout(60000);
- const ctx=await browser.newContext({viewport:{width:390,height:844},hasTouch:true,isMobile:true,deviceScaleFactor:2,reducedMotion:"reduce",timezoneId:"America/Chicago"});
- const d=await prepare(ctx);
- try{
-  const op=await open(ctx,"operator",390,844);await active(op);await fixture(op);
-  await capture(op,"BL14-touch-reduced-motion",["BL-03","BL-14"],"native touch-emulated profile, DPR 2, reduced motion; no physical touch claim");
-  await op.locator("#btnSettings").focus();await op.keyboard.press("Enter");await expect(op.locator("#settingsModal")).toBeVisible();
-  await op.keyboard.press("Tab");await capture(op,"BL14-keyboard-focus",["BL-14"],"actual focused control with Settings modal");
-  await op.keyboard.press("Escape");await expect(op.locator("#settingsModal")).toBeHidden();
-  await recordDiagnostics("accessibility-diagnostics",d);
- }finally{await ctx.close()}
+  await step("block all external requests",()=>context.route("**/*",async route=>{
+   const u=new URL(route.request().url());
+   if(u.origin==="http://127.0.0.1:3010"&&(u.pathname.startsWith("/OpenMicAndJamNight/TEST/")||u.pathname==="/OpenMicAndJamNight/"))return route.continue();
+   const k=u.origin+u.pathname;if(!journal.blocked.includes(k)&&journal.blocked.length<50)journal.blocked.push(k);
+   return route.abort();
+  }));
+  await step("navigate accepted loopback Operator",()=>p.goto(BASE+"operator.html",{waitUntil:"domcontentloaded",timeout:NATIVE}));
+  await step("verify runtime source, scope and readiness",()=>p.waitForFunction(({source,scope})=>typeof OMJN!=="undefined"&&
+    typeof OMJN.getLoadedReleaseSource==="function"&&OMJN.getLoadedReleaseSource()===source&&OMJN.appScope===scope,
+    {source:SOURCE,scope:SCOPE},{timeout:NATIVE}));
+  await step("verify active Operator ownership",()=>expect(p.locator("body")).toHaveAttribute("data-operator-ownership","active",{timeout:NATIVE}));
+  const fixture=await step("prepare prior synthetic fixture and synthetic media",()=>buildFixture(p));
+  await step("validated synthetic JSON import",()=>p.locator("#importFile").setInputFiles({name:"e02-01-fixture.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(fixture))},{timeout:NATIVE}));
+  await step("verify imported show",()=>expect.poll(()=>p.evaluate(()=>({title:OMJN.loadState().showTitle,phase:OMJN.loadState().phase})),{timeout:NATIVE}).toEqual({title:fixture.showTitle,phase:fixture.phase}));
+  startApproved=true;
+  await step("native Start on synthetic show (desktop setup only)",()=>p.locator("#btnStart").click({timeout:NATIVE}));
+  await step("verify synthetic LIVE state",()=>expect(p.locator("#statusBanner")).toContainText("Phase: LIVE",{timeout:NATIVE}));
+  await step("set sole diagnostic viewport",()=>p.setViewportSize({width:1536,height:322}));
+  const initial=await step("baseline canonical state",()=>state(p));
+  expect(initial.phase).toBe("LIVE");expect(initial.current).toBe("qa-live");
+  expect(initial.queue.find(q=>q.id==="qa-next")?.name).toBe(originalName);
+  journal.baseline=initial;persist();
+  // Blank row: observe actual reveal only. No Add, menu selection, reorder or delete.
+  await step("scroll representative blank #5 Add Performer into view",()=>add.scrollIntoViewIfNeeded({timeout:NATIVE}));
+  await capture("E02-01-blank-reveal",[blankSel]);
+  await step("blank Add Performer native actionability trial only",()=>add.click({trial:true,timeout:NATIVE}));
+  // Active row: all controls measured; never activate Go Live, Move, Skip, Delete or menu.
+  await step("scroll qa-next Edit into view",()=>edit.scrollIntoViewIfNeeded({timeout:NATIVE}));
+  await capture("E02-01-active-reveal",[activeSel]);
+  await step("one native Edit click",()=>edit.click({timeout:NATIVE}));
+  await step("verify active inline editor opened",()=>expect(row.locator("[data-inline-edit-root]")).toBeVisible({timeout:NATIVE}));
+  await capture("E02-01-editor-entry",[activeSel]);
+  await step("verify name is unchanged after entry",()=>expect(name).toHaveValue(originalName,{timeout:NATIVE}));
+  await step("scroll Save into view",()=>save.scrollIntoViewIfNeeded({timeout:NATIVE}));
+  await capture("E02-01-save-reveal",[activeSel]);
+  await step("Save actionability trial only",()=>save.click({trial:true,timeout:NATIVE}));
+  await step("scroll Cancel into view",()=>cancel.scrollIntoViewIfNeeded({timeout:NATIVE}));
+  await capture("E02-01-cancel-reveal",[activeSel]);
+  await step("Cancel actionability trial only",()=>cancel.click({trial:true,timeout:NATIVE}));
+  await step("scroll Name into view",()=>name.scrollIntoViewIfNeeded({timeout:NATIVE}));
+  await step("native Name input focus click",()=>name.click({timeout:NATIVE}));
+  await step("verify focused name field",()=>expect(name).toBeFocused({timeout:NATIVE}));
+  await capture("E02-01-name-focus",[activeSel]);
+  const before=await step("read canonical state before Enter edit",()=>state(p));
+  expect(before).toEqual(initial);
+  journal.beforeEnter=before;persist();
+  await step("fill one synthetic name edit",()=>name.fill(editedName,{timeout:NATIVE}));
+  await step("verify focused draft field",()=>expect(name).toBeFocused({timeout:NATIVE}));
+  await step("verify draft not yet committed",async()=>expect(await state(p)).toEqual(before));
+  await step("one focused non-textarea Enter",()=>name.press("Enter",{timeout:NATIVE}));
+  await step("verify editor closed",()=>expect(row.locator("[data-inline-edit-root]")).toHaveCount(0,{timeout:NATIVE}));
+  const after=await step("read committed canonical state",()=>state(p));
+  journal.afterEnter=after;persist();
+  await step("verify one commit, same live slot, unchanged paper/order/history",()=>{
+   expect(after.revision).toBe(before.revision+1);
+   expect(after.phase).toBe(before.phase);expect(after.current).toBe(before.current);
+   expect(after.baseDurationMs).toBe(before.baseDurationMs);
+   expect(after.queue).toEqual(before.queue.map(q=>q.id==="qa-next"?{...q,name:editedName}:q));
+  });
+  await capture("E02-01-after-enter",[activeSel]);
+  journal.status="passed";
+ }catch(e){
+  failed=e;journal.status="failed";journal.failure=String(e.stack||e).slice(0,12000);persist();
+  // Preserve best-effort read-only evidence; no action retry or subsequent scenario.
+  try{write("E02-01-failure-geometry",await bounded(()=>measure(p,[activeSel,blankSel])))}catch(x){journal.failureGeometryError=String(x)}
+  try{await bounded(()=>p.screenshot({path:path.join(OUT,"E02-01-failure.png"),mask:masks(),caret:"hide",timeout:NATIVE}))}catch(x){journal.failureScreenshotError=String(x)}
+ }finally{
+  persist();
+  console.log("E02_RESULT "+JSON.stringify({status:journal.status,scenario:journal.scenario,source:SOURCE,host:HOST,
+   completed:journal.steps.filter(s=>s.status==="passed").length,failed:journal.steps.filter(s=>s.status==="failed").map(s=>s.name),
+   observations:journal.observations.map(o=>o.name),errors:journal.errors,failure:journal.failure||null,
+   beforeRevision:journal.beforeEnter?.revision,afterRevision:journal.afterEnter?.revision}));
+ }
+ if(failed)throw failed;
 });
