@@ -1,4 +1,4 @@
-// E02-03 remaining only. Owner accepted initial menu and Before evidence from run 50450985734.
+// E02-03-HB only: one owner-authorized add-mode footprint diagnostic. Reuse 47 accepted pairs and limited BL04.
 // Preserve historical capture attempts in Git history. No application, CI YAML,
 // deployment or certification edits. No E01/E02-01/02 repeat, E02-04, E03/E04.
 const {test,expect}=require("@playwright/test");
@@ -15,9 +15,9 @@ const START=1440, HEIGHT=900;
 const LIMIT=5000, NATIVE=4500;
 const rowSel=id=>'.queueItem[data-id="'+id+'"]';
 // In SPLASH, the previously named qa-live fixture row is QUEUED, not live.
-const activeSel=rowSel("qa-live"),hbSel=rowSel("qa-hb"),adSel=rowSel("qa-ad");
+const activeSel=rowSel("qa-live");
 const menuSel=activeSel+" .qSpecialMenu";
-const imSel="#intermissionModal .modalPanel",adPanelSel="#adModal .modalPanel",hbPanelSel="#hbBuildModal .modalPanel";
+const hbPanelSel="#hbBuildModal .modalPanel";
 // Scope compact diagnostics to this test only. Existing workflow remains byte-identical.
 // No continuous trace/screencast: preserve named screenshots, geometry and real action errors.
 test.use({viewport:{width:START,height:HEIGHT},actionTimeout:NATIVE,navigationTimeout:NATIVE,
@@ -140,15 +140,15 @@ async function buildFixture(p){
 
 
 
-test("E02-03 remaining only: After selection, Intermission, graphic ad and House Band dialog footprints and Cancel",async({page:p,context})=>{
+test("E02-03-HB only: native add-mode entry, builder footprint and Cancel",async({page:p,context})=>{
  test.setTimeout(120000);
- const journal={scenario:"E02-03",source:SOURCE,host:HOST,scope:SCOPE,captureCommit:process.env.GITHUB_SHA||null,
+ const journal={scenario:"E02-03-HB",source:SOURCE,host:HOST,scope:SCOPE,captureCommit:process.env.GITHUB_SHA||null,
   run:process.env.GITHUB_RUN_ID||null,attempt:process.env.GITHUB_RUN_ATTEMPT||null,playwright:require("@playwright/test/package.json").version,
   browser:"chromium",targetViewport:[1440,900],stepCeilingMs:LIMIT,nativeTimeoutMs:NATIVE,
-  priorPairsReused:41,limitedBL04Retained:true,continuationOf:{run:50450985734,artifact:17294811453,acceptedPartialPairs:2},fixture:"Reuse E02-02 synthetic fixture in SPLASH; qa-live ID is ordinary QUEUED row #1, no Start or on-air action.",
+  priorPairsReused:47,limitedBL04Retained:true,continuationOf:[{run:50450985734,artifact:17294811453,acceptedPartialPairs:2},{run:50451779511,artifact:17295226203,acceptedPartialPairs:6}],planningSubstitution:"not approved; add-mode only; no edit-mode functionality or nested Cancel assertion",fixture:"Reuse E02-02 synthetic fixture in SPLASH; qa-live ID is ordinary QUEUED row #1, no Start or on-air action.",
   status:"incomplete",steps:[],observations:[],subcases:[],errors:[],warnings:[],dialogs:[],blocked:[]};
  let failed=null,baseline=null;
- const persist=()=>write("E02-03-summary",journal);
+ const persist=()=>write("E02-03-HB-summary",journal);
  persist();
  p.on("pageerror",e=>{journal.errors.push(String(e.message).slice(0,1500));persist()});
  p.on("console",m=>{if(["warning","error"].includes(m.type())&&journal.warnings.length<50)journal.warnings.push({type:m.type(),message:m.text().slice(0,400)})});
@@ -168,7 +168,7 @@ test("E02-03 remaining only: After selection, Intermission, graphic ad and House
  async function settle(){await p.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>setTimeout(resolve,0)))))}
  async function capture(name,selectors){
   const data=await step(name+" geometry",()=>measure(p,selectors));
-  expect(data.source).toBe(SOURCE);expect(data.scope).toBe(SCOPE);expect(data.viewport).toEqual([1440,900]);
+  expect(data.source).toBe(SOURCE);expect(data.scope).toBe(SCOPE);expect(data.viewport).toEqual([1440,900]);expect(data.ownership).toBe("active");
   write(name,data);
   const brief={name,focus:data.focus,scroll:data.windowScroll,queueScroll:data.queueScroll,revision:data.revision,phase:data.phase,
    modalOpenClass:data.modalOpenClass,visibleModals:data.visibleModals,rows:data.rows.map(r=>({selector:r.selector,text:r.text.slice(0,500),rect:r.row.rect,
@@ -196,8 +196,7 @@ test("E02-03 remaining only: After selection, Intermission, graphic ad and House
  // Stable existing title and class survive rerender and CSS-generated selected checkmark.
  const before=menu.locator('button.qSpecialMenuPositionBtn[title="Insert the special slot before this row"]');
  const after=menu.locator('button.qSpecialMenuPositionBtn[title="Insert the special slot after this row"]');
- const type=menu.getByRole("button",{name:"Intermission",exact:true});
- const hb=p.locator(hbSel),ad=p.locator(adSel);
+ const type=menu.getByRole("button",{name:"House Band",exact:true});
  async function openModalCheck(id){
   await step(id+" visible",()=>expect(p.locator("#"+id)).toBeVisible({timeout:NATIVE}));
   await step(id+" role and modal identity",async()=>{
@@ -206,14 +205,25 @@ test("E02-03 remaining only: After selection, Intermission, graphic ad and House
    expect(await p.evaluate(()=>Array.from(document.querySelectorAll(".modalOverlay:not([hidden])")).filter(e=>e.getClientRects().length).map(e=>e.id))).toEqual([id]);
   });
  }
- async function cancelModal(id,cancelId,name,selectors){
-  await click(name+" Cancel",p.locator("#"+cancelId));
-  await step(name+" closed",()=>expect(p.locator("#"+id)).toBeHidden({timeout:NATIVE}));
-  await capture(name+"-closed",selectors);
-  if(id==="hbBuildModal"){
-   journal.hbOuterEditorAfterCancel=await step("observe outer editor retained or closed after builder Cancel",()=>hb.locator("[data-inline-edit-root]").count());persist();
-  }
-  await compareState(name+" after Cancel");
+ // Observe DOM lifecycle only; do not infer private menu state or click a stale choice.
+ async function menuLifecycle(){
+  return p.evaluate(sel=>{
+   const r=document.querySelector(sel),m=r?.querySelector(".qSpecialMenu");
+   return {anchor:r?.dataset.id??null,expanded:r?.querySelector(".qActionInsertSpecial")?.getAttribute("aria-expanded")??null,
+    present:!!m,rendered:!!m?.getClientRects().length,
+    hint:m?.querySelector(".qSpecialMenuHint")?.textContent??null,
+    positions:[...(m?.querySelectorAll(".qSpecialMenuPositionBtn")||[])].map(e=>({label:e.textContent,pressed:e.getAttribute("aria-pressed")})),
+    choices:[...(m?.querySelectorAll(".qSpecialMenuTypeBtn")||[])].map(e=>({label:e.textContent,disabled:e.disabled})),
+    activeInlineEditors:document.querySelectorAll(".queueItem.isEditing,[data-inline-edit-root]").length,
+    focus:{tag:document.activeElement?.tagName??null,id:document.activeElement?.id??null},
+    modalOpen:document.body.classList.contains("modalOpen")};
+  },activeSel);
+ }
+ async function inspectLifecycle(label){
+  const evidence=await step(label+" read menu DOM and focus",menuLifecycle);
+  journal.menuLifecycle??={};journal.menuLifecycle[label]=evidence;persist();
+  await step(label+" verify no active inline editor",()=>expect(evidence.activeInlineEditors).toBe(0));
+  return evidence;
  }
  try{
   await step("block all external requests",()=>context.route("**/*",async route=>{
@@ -227,7 +237,7 @@ test("E02-03 remaining only: After selection, Intermission, graphic ad and House
    typeof OMJN.getLoadedReleaseSource==="function"&&OMJN.getLoadedReleaseSource()===source&&OMJN.appScope===scope,{source:SOURCE,scope:SCOPE},{timeout:NATIVE}));
   await step("verify active Operator ownership",()=>expect(p.locator("body")).toHaveAttribute("data-operator-ownership","active",{timeout:NATIVE}));
   const fixture=await step("prepare prior synthetic fixture",()=>buildFixture(p));
-  await step("validated synthetic JSON import",()=>p.locator("#importFile").setInputFiles({name:"e02-03-fixture.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(fixture))},{timeout:NATIVE}));
+  await step("validated synthetic JSON import",()=>p.locator("#importFile").setInputFiles({name:"e02-03-hb-fixture.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(fixture))},{timeout:NATIVE}));
   await step("verify imported SPLASH without Start",()=>expect.poll(()=>p.evaluate(()=>({title:OMJN.loadState().showTitle,phase:OMJN.loadState().phase})),{timeout:NATIVE}).toEqual({title:fixture.showTitle,phase:"SPLASH"}));
   baseline=await step("baseline canonical state",()=>state(p));journal.baseline=baseline;persist();
   await step("verify eligible queued row, no live performer and no armed slot",async()=>{
@@ -235,15 +245,16 @@ test("E02-03 remaining only: After selection, Intermission, graphic ad and House
    const target=baseline.queue.find(q=>q.id==="qa-live");expect(target.status).toBe("QUEUED");expect(target.paperSlotNumber).toBe(1);
    expect(baseline.queue.find(q=>q.id==="qa-ad").ad.assetId).toBe("a0-image");
    await expect(trigger).toBeEnabled({timeout:NATIVE});
+   expect(await p.locator(".queueItem.isEditing,[data-inline-edit-root]").count()).toBe(0);
   });
   const assetsBefore=await step("synthetic asset hashes before dialog inspection",()=>assetEvidence(p));
   journal.assetsBefore=assetsBefore;persist();expect(assetsBefore.every(a=>a.exists&&a.sha256.length===64)).toBe(true);
 
   // Prior unselected/Before observations are accepted. Native menu opening is setup only.
   // Direct After selection avoids repeating the prior Before activation or capture.
-  await begin("remaining active-row After selection");
+  await begin("House Band add-mode entry and Cancel");
   await click("queued row #1 Insert Special (setup only)",trigger);
-  await step("verify stable unique position locators and required choice",async()=>{
+  await step("verify setup menu identity and required choice",async()=>{
    await expect(menu).toBeVisible({timeout:NATIVE});
    await expect(trigger).toHaveAttribute("aria-expanded","true",{timeout:1000});
    expect(await before.count()).toBe(1);expect(await after.count()).toBe(1);
@@ -254,7 +265,7 @@ test("E02-03 remaining only: After selection, Intermission, graphic ad and House
   });
   await compareState("Native menu opening setup");
   await click("one native After choice",after);
-  await step("verify After pressed, Before released, context and all types enabled",async()=>{
+  await step("verify After pressed, Before released, context and House Band enabled",async()=>{
    expect(await before.count()).toBe(1);expect(await after.count()).toBe(1);
    await expect(after).toHaveAttribute("aria-pressed","true",{timeout:1200});
    await expect(before).toHaveAttribute("aria-pressed","false",{timeout:1200});
@@ -263,65 +274,43 @@ test("E02-03 remaining only: After selection, Intermission, graphic ad and House
    expect(await menu.locator(".qSpecialMenuTypeBtn:enabled").count()).toBe(5);
    expect(await menu.locator(".qSpecialMenuTypeBtn:disabled").count()).toBe(0);
   });
+  await step("verify unique enabled House Band choice",async()=>{
+   expect(await type.count()).toBe(1);
+   await expect(type).toBeEnabled({timeout:NATIVE});
+  });
   journal.selectedMenuAccessibility=await step("record selected menu accessibility snapshot",()=>menu.ariaSnapshot({timeout:NATIVE}));persist();
-  await capture("E02-03-menu-after",[activeSel,menuSel]);
-  await compareState("After selection");
-  finish();
-
-  await begin("Intermission dialog from selected active row");
-  await click("Intermission type in selected After menu",type);
-  await openModalCheck("intermissionModal");
-  await step("verify intended insertion label, no on-air activation",async()=>{
-   await expect(p.locator("#imTitle")).toHaveText("Add Intermission",{timeout:1200});
-   await expect(p.locator("#btnImAdd")).toHaveText("Add After QA James Miller",{timeout:1200});
-   await expect(p.locator("#btnImLive")).toHaveText("Go Live Now",{timeout:1200});
-  });
-  await capture("E02-03-intermission-open",[imSel,imSel+" .modalBody",activeSel,menuSel]);
-  await compareState("Intermission entry");
-  await cancelModal("intermissionModal","btnImCancel","E02-03-intermission",[activeSel,menuSel,imSel]);
-  // Menu's DOM may outlive internal close until rerender; record actual presence, not a fabricated closure.
-  finish();
-
-  await begin("existing graphic advertisement editor");
-  await click("graphic ad Edit",ad.locator(".qActionEdit"));
-  await openModalCheck("adModal");
-  await step("verify existing graphic upload source and label",async()=>{
-   await expect(p.locator("#adKind")).toHaveValue("graphic",{timeout:1200});
-   await expect(p.locator("#adSource")).toHaveValue("upload",{timeout:1200});
-   await expect(p.locator("#adLabel")).toHaveValue("QA Graphic Ad",{timeout:1200});
-  });
-  await capture("E02-03-ad-open",[adPanelSel,adPanelSel+" .modalBody",adSel]);
-  await compareState("Ad editor entry");
-  await cancelModal("adModal","btnAdCancel","E02-03-ad",[adSel,adPanelSel]);
-  finish();
-
-  // Keep the known possible outside-click/save interaction last. Do not alter draft.
-  await begin("existing House Band builder via inline Edit");
-  await click("House Band row Edit",hb.locator(".qActionEdit"));
-  await step("verify actual inline editor and builder entry",async()=>{
-   await expect(hb.locator("[data-inline-edit-root]")).toBeVisible({timeout:NATIVE});
-   await expect(hb.getByRole("button",{name:"Edit set…",exact:true})).toBeVisible({timeout:NATIVE});
-  });
-  await capture("E02-03-hb-inline",[hbSel]);
-  await compareState("House Band inline entry");
-  await click("House Band Edit set",hb.getByRole("button",{name:"Edit set…",exact:true}));
+  await inspectLifecycle("selected After");
+  await compareState("After selection setup");
+  await step("House Band choice reveal",()=>type.scrollIntoViewIfNeeded({timeout:NATIVE}));
+  journal.preEntryGeometry=await step("record selected House Band menu hit points",()=>measure(p,[menuSel]));persist();
+  await step("House Band choice native click",()=>type.click({timeout:NATIVE}));
+  await step("House Band entry settle",settle);
   await openModalCheck("hbBuildModal");
-  await step("verify existing edit-mode builder and category list",async()=>{
-   await expect(p.locator("#btnHbBuildSave")).toHaveText("Save",{timeout:1200});
+  await step("verify add-mode label and category controls; do not change draft",async()=>{
+   await expect(p.locator("#hbBuildTitle")).toHaveText("Build House Band Set",{timeout:1200});
+   await expect(p.locator("#btnHbBuildSave")).toHaveText("Add to Queue",{timeout:1200});
+   await expect(p.locator("#btnHbBuildCancel")).toBeEnabled({timeout:1200});
    expect(await p.locator("#hbBuildList .hbBuildRow").count()).toBeGreaterThan(0);
   });
-  await capture("E02-03-hb-builder-open",[hbPanelSel,hbPanelSel+" .modalBody",hbSel]);
-  await compareState("House Band builder entry");
-  // Cancel may trigger a legacy outside-click save of the outer inline draft. Capture outcome then stop if state changes.
-  await cancelModal("hbBuildModal","btnHbBuildCancel","E02-03-hb-builder",[hbSel,hbPanelSel]);
-  const inlineOpen=journal.hbOuterEditorAfterCancel;
-  if(inlineOpen){
-   await click("discard unchanged outer inline draft",hb.locator(".qActionCancel"));
-   await step("verify outer editor closed",()=>expect(hb.locator("[data-inline-edit-root]")).toHaveCount(0,{timeout:NATIVE}));
-   await compareState("Outer inline Cancel");
-  }
+  journal.categorySelections=await step("read category selections and preview without mutation",()=>p.evaluate(()=>({
+   categories:[...document.querySelectorAll("#hbBuildList .hbBuildRow")].map(r=>({label:r.querySelector(".hbCatLabel")?.textContent,
+    checked:r.querySelector("input[type=checkbox]")?.checked??null,selected:r.querySelector("select")?.value??null,
+    selectDisabled:r.querySelector("select")?.disabled??null})),
+   previewNames:document.querySelector("#hbPreviewNames")?.textContent??null,
+   previewRoles:document.querySelector("#hbPreviewRoles")?.textContent??null
+  })));persist();
+  await inspectLifecycle("builder open");
+  await capture("E02-03-HB-add-open",[hbPanelSel,hbPanelSel+" .modalBody","#hbBuildList .hbBuildRow",menuSel,activeSel]);
+  await compareState("House Band add-mode entry");
+  // Geometry samples establish representative hit reachability, not activation of draft controls.
+  // Only Cancel may be activated. No keyboard or pointer operation on Add, Enable, Clear or selections.
+  await click("House Band add-mode Cancel",p.locator("#btnHbBuildCancel"));
+  await step("House Band add-mode closed",()=>expect(p.locator("#hbBuildModal")).toBeHidden({timeout:NATIVE}));
+  await inspectLifecycle("builder closed");
+  await capture("E02-03-HB-add-closed",[activeSel,menuSel,hbPanelSel]);
+  await compareState("House Band add-mode after Cancel");
   finish();
-  const finalAssets=await step("verify original synthetic assets after dialogs",()=>assetEvidence(p));
+  const finalAssets=await step("verify original synthetic assets after House Band Cancel",()=>assetEvidence(p));
   journal.assetsAfter=finalAssets;persist();
   await step("verify no asset changes",()=>expect(finalAssets).toEqual(assetsBefore));
   await compareState("Final no on-air/no save invariant");
@@ -333,14 +322,17 @@ test("E02-03 remaining only: After selection, Intermission, graphic ad and House
   // No retry, no new application action. Capture final state and failure geometry independently.
   try{journal.failureState=await bounded(()=>state(p));persist()}catch(x){journal.failureStateError=String(x)}
   try{journal.assetsAtFailure=await bounded(()=>assetEvidence(p));persist()}catch(x){journal.failureAssetError=String(x)}
-  try{write("E02-03-failure-geometry",await bounded(()=>measure(p,[activeSel,menuSel,imSel,adPanelSel,hbPanelSel,hbSel,adSel])))}catch(x){journal.failureGeometryError=String(x)}
-  try{await bounded(()=>p.screenshot({path:path.join(OUT,"E02-03-failure.png"),mask:masks(),caret:"hide",timeout:NATIVE}))}catch(x){journal.failureScreenshotError=String(x)}
+  try{write("E02-03-HB-failure-geometry",await bounded(()=>measure(p,[activeSel,menuSel,hbPanelSel,hbPanelSel+" .modalBody","#hbBuildList .hbBuildRow"])))}catch(x){journal.failureGeometryError=String(x)}
+  try{await bounded(()=>p.screenshot({path:path.join(OUT,"E02-03-HB-failure.png"),mask:masks(),caret:"hide",timeout:NATIVE}))}catch(x){journal.failureScreenshotError=String(x)}
  }finally{
   persist();
   console.log("E02_RESULT "+JSON.stringify({status:journal.status,scenario:journal.scenario,source:SOURCE,host:HOST,
    completed:journal.steps.filter(s=>s.status==="passed").length,failed:journal.steps.filter(s=>s.status==="failed").map(s=>s.name),
    observations:journal.observations.map(o=>o.name),subcases:journal.subcases,errors:journal.errors,failure:journal.failure||null,
-   baselineRevision:journal.baseline?.revision,lastRevision:journal.lastState?.revision,failureRevision:journal.failureState?.revision}));
+   baselineRevision:journal.baseline?.revision,lastRevision:journal.lastState?.revision,failureRevision:journal.failureState?.revision,
+   recordedStateEqual:journal.baseline&&journal.lastState?JSON.stringify(journal.baseline)===JSON.stringify(journal.lastState):null,
+   recordedFailureStateEqual:journal.baseline&&journal.failureState?JSON.stringify(journal.baseline)===JSON.stringify(journal.failureState):null,
+   assetsBefore:journal.assetsBefore,assetsAfter:journal.assetsAfter,assetsAtFailure:journal.assetsAtFailure,menuLifecycle:journal.menuLifecycle,categorySelections:journal.categorySelections}));
  }
  if(failed)throw failed;
 });
