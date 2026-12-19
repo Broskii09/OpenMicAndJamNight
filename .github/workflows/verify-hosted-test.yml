@@ -16,95 +16,62 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Broskii09/OpenMicAndJamNight
-          ref: 5655a143df8267e88acc44b2ae23bc2f9cff8f73
+          ref: c3c56e9a2efa67973799e2392daed25fa155e051
           path: staged
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
+          repository: Broskii09/OpenMicAndJamNight
+          ref: 5e3e74ae497075eb6e2b15c8692530c275910ce7
+          path: rollback
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
           repository: Broskii09/OMJN
-          ref: 29ce0f751bd7a4eee2d798266a05d5a7a33b3678
+          ref: 6a6d60830f68df242c5fcadb0acb178aabeb9058
           path: baseline
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Verify staged manifest and exact release scope
+      - name: Verify exact artifact-anchored source, hosted manifest and rollback
         run: |
-          python3 - <<'PY'
-          import hashlib,json,pathlib
-          root=pathlib.Path('staged')
-          p=root/'TEST'
-          m=json.loads((p/'release-manifest.json').read_text())
-          digest=lambda b:hashlib.sha256(b).hexdigest()
-          assert m['sourceCommit']=='29ce0f751bd7a4eee2d798266a05d5a7a33b3678'
-          assert m['environment']=='test'
-          assert digest((p/'release-manifest.json').read_bytes())=='04cb124e503f202c0e309ce85de380c6de7ae50cc6a7877059699f8cb3004ec5'
-          for f in m['files']:
-            b=(p/f['path']).read_bytes()
-            assert len(b)==f['bytes'] and digest(b)==f['sha256'],f['path']
-          expected={f['path'] for f in m['files']}|{'release-manifest.json'}
-          assert {str(f.relative_to(p)) for f in p.rglob('*') if f.is_file()}==expected
-          runtime=[f for f in m['files'] if f['path']!='site-version.json']
-          assert digest((json.dumps(runtime,indent=2)+'\n').encode())==m['runtimeSha256']
-          assert set(f.name for f in root.iterdir())- {'.git'}=={'.nojekyll','TEST','index.html','release-provenance.json'}
-          prov=json.loads((root/'release-provenance.json').read_text())
-          assert prov['sourceRuntimeSha256']=='f07efafcf4b3180663b8993d13183abcd42ba6a9907d13bd0cdbe580cf1fd5e3'
-          assert prov['sourceManifestSha256']=='a0912fbf2b675f9854b7f1796e7d29a33ace69b45274d88a3fcdace43c6bdda8'
-          assert prov['rollbackCommit']=='09a1e21813ec46a5b3399ca328e7c30c86621a03'
-          assert m['runtimeSha256']=='31b8a191c5003d214c2d1bedc3598905f18237f5a698e65cf7c0de656f38919d'
-          print('PASS 24 TEST files and TEST-only root; runtime',m['runtimeSha256'])
-          PY
-          for f in staged/TEST/*.js; do node --check "$f"; done
-      - name: Rebuild certified source and verify permitted adaptations
-        run: |
-          node baseline/OMJN/TEST/scripts/release.cjs build --repo "$PWD/baseline" --ref 29ce0f751bd7a4eee2d798266a05d5a7a33b3678 --out "$RUNNER_TEMP/omjn-source"
-          python3 - <<'PY'
-          import hashlib,json,pathlib,os
-          src=pathlib.Path(os.environ['RUNNER_TEMP'])/'omjn-source'
-          dst=pathlib.Path('staged/TEST')
-          digest=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
-          assert digest(src/'release-manifest.json')=='a0912fbf2b675f9854b7f1796e7d29a33ace69b45274d88a3fcdace43c6bdda8'
-          m=json.loads((src/'release-manifest.json').read_text())
-          for f in m['files']:
-              name=f['path']
-              if name=='site-version.json': continue
-              a=(src/name).read_bytes(); b=(dst/name).read_bytes()
-              if name.endswith('.html'): a=a.replace(b'<head>',b'<head>\n  <meta name="robots" content="noindex,nofollow">',1)
-              elif name=='shared.js':
-                  start=a.index(b'// Scope storage by path'); end=a.index(b'\nconst CHANNEL_NAME',start)
-                  a=a[:start]+b'// Dedicated hosted TEST namespace; never migrate original-site records.\nconst APP_SCOPE = "openmicandjamnight-test";\n'+a[end:]
-              elif name=='soundboard.js':
-                  start=a.index(b'function sbScopedStorageKey('); end=a.index(b'/* Soundboard page',start)
-                  a=a[:start]+b'function sbScopedStorageKey(suffix, legacyKey = ""){\n  // Dedicated hosted TEST: never read or copy original-site preferences.\n  return OMJN.scopedKey(suffix);\n}\n\n'+a[end:]
-                  a=a.replace(b'const DB_NAME = "omjn_soundboard";',b'const DB_NAME = "omjn_" + OMJN.appScope + "_soundboard";',1)
-              assert a==b,name
-          print('PASS exact certified source bytes plus approved hosting-only adaptations')
-          PY
+          node baseline/OMJN/TEST/scripts/release.cjs build --repo "$PWD/baseline" --ref 6a6d60830f68df242c5fcadb0acb178aabeb9058 --out "$RUNNER_TEMP/omjn-source"
+          python3 validation/verify-phase4b1.py
+          for f in staged/TEST/*.js rollback/TEST/*.js validation/*.js; do node --check "$f"; done
       - name: Install certified baseline Playwright dependencies
         working-directory: baseline/OMJN/TEST
         run: |
           npm ci
           npx playwright install --with-deps chromium
-      - name: Rehearse same-origin public paths and browser isolation
+      - name: Rehearse same-origin isolated public paths, native audio and upgrade continuity
         shell: bash
         run: |
-          mkdir -p "$RUNNER_TEMP/site/OpenMicAndJamNight" "$RUNNER_TEMP/site/OMJN/TEST"
-          cp -a staged/TEST staged/index.html "$RUNNER_TEMP/site/OpenMicAndJamNight/"
-          cp -a baseline/OMJN/TEST/*.html baseline/OMJN/TEST/*.js baseline/OMJN/TEST/*.css baseline/OMJN/TEST/*.json baseline/OMJN/TEST/favicon.* baseline/OMJN/TEST/assets "$RUNNER_TEMP/site/OMJN/TEST/"
-          cp validation/hosting-isolation.spec.js baseline/OMJN/TEST/tests/hosting-isolation.spec.js
+          mkdir -p "$RUNNER_TEMP/site/OMJN/TEST" "$RUNNER_TEMP/hosted-candidate" "$RUNNER_TEMP/hosted-rollback"
+          cp -a "$RUNNER_TEMP/omjn-source/." "$RUNNER_TEMP/site/OMJN/TEST/"
+          cp -a staged/TEST staged/index.html staged/.nojekyll staged/release-provenance.json "$RUNNER_TEMP/hosted-candidate/"
+          cp -a rollback/TEST rollback/index.html rollback/.nojekyll rollback/release-provenance.json "$RUNNER_TEMP/hosted-rollback/"
+          export OMJN_HOSTED_LINK="$RUNNER_TEMP/site/OpenMicAndJamNight"
+          export OMJN_CANDIDATE_DIR="$RUNNER_TEMP/hosted-candidate"
+          export OMJN_ROLLBACK_DIR="$RUNNER_TEMP/hosted-rollback"
+          ln -s "$OMJN_CANDIDATE_DIR" "$OMJN_HOSTED_LINK"
+          cp validation/hosting-*.js baseline/OMJN/TEST/tests/
           cd baseline/OMJN/TEST
           cat > hosted-preview.config.cjs <<'JS'
-          module.exports={testDir:"./tests",testMatch:"hosting-isolation.spec.js",timeout:90000,workers:1,use:{browserName:"chromium",timezoneId:"America/Chicago",trace:"retain-on-failure",screenshot:"only-on-failure",launchOptions:{args:["--autoplay-policy=no-user-gesture-required"]}}};
+          module.exports={testDir:"./tests",testMatch:["hosting-isolation.spec.js","hosting-workspace-appearance.spec.js","hosting-continuity.spec.js"],timeout:90000,workers:1,retries:0,outputDir:"hosting-test-results",reporter:[["list"],["json",{outputFile:"hosting-results.json"}]],use:{baseURL:"http://127.0.0.1:3010/OpenMicAndJamNight/TEST/",browserName:"chromium",timezoneId:"America/Chicago",trace:"retain-on-failure",screenshot:"only-on-failure"}};
           JS
           python3 -m http.server 3010 --bind 127.0.0.1 --directory "$RUNNER_TEMP/site" > "$RUNNER_TEMP/omjn-preview-http.log" 2>&1 &
           server=$!
           trap 'kill "$server" 2>/dev/null || true' EXIT
           for i in {1..20}; do curl -fsS http://127.0.0.1:3010/OpenMicAndJamNight/TEST/ >/dev/null && break; sleep 1; done
+          curl -fsS http://127.0.0.1:3010/OpenMicAndJamNight/TEST/release-manifest.json | cmp - "$OMJN_CANDIDATE_DIR/TEST/release-manifest.json"
           npx playwright test --config hosted-preview.config.cjs
-      - name: Upload failure diagnostics
-        if: failure()
+      - name: Retain hosting verification evidence and failure diagnostics
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: hosted-test-verification-diagnostics
-          path: baseline/OMJN/TEST/test-results/
+          name: omjn-phase4b1-staged-hosting-evidence
+          path: |
+            baseline/OMJN/TEST/hosting-results.json
+            baseline/OMJN/TEST/hosting-test-results/
           if-no-files-found: ignore
