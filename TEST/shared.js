@@ -5,7 +5,7 @@
 const OMJN = (() => {
   const LEGACY_STORAGE_KEY = "omjn.showState.v1";
   // Release tooling stamps the exact source commit into packaged shared.js.
-  const LOADED_RELEASE_SOURCE = "208c6fbc73fe2d5e4ae54469a55a9608f3f82fa5";
+  const LOADED_RELEASE_SOURCE = "6a6d60830f68df242c5fcadb0acb178aabeb9058";
 
 // Dedicated hosted TEST namespace; never migrate original-site records.
 const APP_SCOPE = "openmicandjamnight-test";
@@ -28,6 +28,7 @@ const ASSET_DB = { name: `omjn_${APP_SCOPE}_assets_v1`, store: "assets" };
   let releaseOwnerLock = null;
   let pendingOwnerResolve = null;
   let pendingOwnerRequest = null;
+  let pendingOwnerRetryTimer = null;
   const ownerMediaTransactions = new Set();
   const OWNER_TOKEN_KEY = scopedKey("operator.owner.token.v1");
   let ownerToken = null;
@@ -37,7 +38,7 @@ const ASSET_DB = { name: `omjn_${APP_SCOPE}_assets_v1`, store: "assets" };
   function getOperatorSession(){ return hasOperatorOwnership() ? operatorAttempt : null; }
   function isOperatorSession(session){ return session !== null && session === getOperatorSession(); }
 
-  function requestOperatorOwnership(){
+  function requestOperatorOwnership({waitForRelease=false}={}){
     if(hasOperatorOwnership()) return Promise.resolve(true);
     if(operatorOwnership === "pending") return pendingOwnerRequest;
     if(!globalThis.navigator?.locks?.request){
@@ -48,35 +49,60 @@ const ASSET_DB = { name: `omjn_${APP_SCOPE}_assets_v1`, store: "assets" };
     operatorOwnership = "pending";
     pendingOwnerRequest = new Promise(resolve => {
       pendingOwnerResolve = resolve;
+      // Closing a page can precede native lock release. Retry only after
+      // deliberate Take control, using nonqueued requests and no stealing.
+      const retryUntil=performance.now()+(waitForRelease?2000:0);
       const settle = (status, value) => {
         if(attempt !== operatorAttempt) return;
+        if(pendingOwnerRetryTimer!==null)clearTimeout(pendingOwnerRetryTimer);
+        pendingOwnerRetryTimer=null;
         operatorOwnership = status;
         pendingOwnerResolve = null;
         resolve(value);
       };
-      try{
-        navigator.locks.request(scopedKey("operator.owner.v1"), { mode:"exclusive", ifAvailable:true }, async lock => {
-          if(attempt !== operatorAttempt) return;
-          if(!lock){ settle("standby", false); return; }
-          const held = new Promise(unlock => { releaseOwnerLock = unlock; });
-          settle("active", true);
-          await held;
-        }).catch(error => {
-          if(attempt !== operatorAttempt) return;
-          releaseOwnerLock = null;
-          console.error("Operator lock failed:", error);
+      const tryAcquire=()=>{
+        if(attempt!==operatorAttempt||operatorOwnership!=="pending")return;
+        pendingOwnerRetryTimer=null;
+        try{
+          navigator.locks.request(scopedKey("operator.owner.v1"), { mode:"exclusive", ifAvailable:true }, async lock => {
+            if(attempt !== operatorAttempt) return;
+            if(waitForRelease&&performance.now()>=retryUntil){
+              settle("standby",false);
+              return;
+            }
+            if(!lock){
+              if(waitForRelease){
+                pendingOwnerRetryTimer=setTimeout(()=>{
+                  if(attempt!==operatorAttempt)return;
+                  if(performance.now()>=retryUntil){settle("standby",false);return;}
+                  tryAcquire();
+                },100);
+              }else settle("standby",false);
+              return;
+            }
+            const held = new Promise(unlock => { releaseOwnerLock = unlock; });
+            settle("active", true);
+            await held;
+          }).catch(error => {
+            if(attempt !== operatorAttempt) return;
+            releaseOwnerLock = null;
+            console.error("Operator lock failed:", error);
+            settle("error", false);
+          });
+        }catch(error){
+          console.error("Operator lock request failed:", error);
           settle("error", false);
-        });
-      }catch(error){
-        console.error("Operator lock request failed:", error);
-        settle("error", false);
-      }
+        }
+      };
+      tryAcquire();
     });
     return pendingOwnerRequest;
   }
 
   function releaseOperatorOwnership(){
     ++operatorAttempt;
+    if(pendingOwnerRetryTimer!==null)clearTimeout(pendingOwnerRetryTimer);
+    pendingOwnerRetryTimer=null;
     try{ if(ownerToken && localStorage.getItem(OWNER_TOKEN_KEY) === ownerToken) localStorage.removeItem(OWNER_TOKEN_KEY); }catch(_){}
     ownerToken = null;
     // Abort uncommitted media transactions before relinquishing authority.
@@ -2508,6 +2534,49 @@ async function loadBitmapFromFile(f){
     return checkForSiteUpdate({ reason: "manual" });
   }
 
+  // Phase 4B.1: appearance is local workspace data, never canonical show state.
+  function initWorkspaceAppearance(){
+    const body=document.body;
+    if(!body?.matches(".operatorPage, .soundboardPage"))return;
+    const control=document.getElementById("workspaceTheme");
+    const status=document.getElementById("workspaceThemeStatus");
+    const key=scopedKey("workspace.appearance.v1");
+    const normalize=value=>value==="light"?"light":"dark";
+    let current="dark";
+    function apply(value){
+      current=normalize(value);
+      body.dataset.workspaceTheme=current;
+      if(control)control.value=current;
+    }
+    function restore(){
+      try{
+        const raw=localStorage.getItem(key);
+        let value=null;
+        try{value=JSON.parse(raw||"null");}catch(_){}
+        apply(value?.version===1?value.theme:"dark");
+        if(status)status.textContent="Workspace appearance is independent of Viewer settings.";
+      }catch(_){
+        if(status)status.textContent="Workspace storage is unavailable; using the current appearance.";
+      }
+    }
+    restore();
+    if(control)control.addEventListener("change",()=>{
+      const next=normalize(control.value);
+      try{
+        localStorage.setItem(key,JSON.stringify({version:1,theme:next}));
+        apply(next);
+        if(status)status.textContent="Workspace appearance saved.";
+      }catch(_){
+        apply(current);
+        if(status)status.textContent="Could not save appearance; previous setting retained.";
+      }
+    });
+    window.addEventListener("storage",event=>{if(event.key===key||event.key===null)restore();});
+    window.addEventListener("pageshow",restore);
+    window.addEventListener("focus",restore);
+  }
+
+  initWorkspaceAppearance();
   initSiteUpdatePrompt();
   initTabDiagnostics();
   initClockMonitoring();

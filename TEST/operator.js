@@ -8975,9 +8975,9 @@ els.showTitle.addEventListener("input", () => {
 
   // Boot only after the initial lock result. On explicit takeover read the
   // canonical primary and history again before enabling any editing.
-  async function acquireControl(){
+  async function acquireControl({waitForRelease=false}={}){
     if(OMJN.hasOperatorOwnership()) return;
-    const request = OMJN.requestOperatorOwnership();
+    const request = OMJN.requestOperatorOwnership({waitForRelease});
     renderOwnership();
     const active = await request;
     if(active && OMJN.hasOperatorOwnership()){
@@ -9006,7 +9006,7 @@ els.showTitle.addEventListener("input", () => {
     }
     renderOwnership();
   }
-  ownershipButton.addEventListener("click", () => { void acquireControl(); });
+  ownershipButton.addEventListener("click", () => { void acquireControl({waitForRelease:true}); });
   window.addEventListener("pagehide", () => { clearCrowdAutoHide(); renderOwnership(); });
   window.addEventListener("pageshow", event => { if(event.persisted) void acquireControl(); });
   loadHistory();

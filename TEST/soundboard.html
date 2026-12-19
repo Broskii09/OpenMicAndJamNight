@@ -220,11 +220,18 @@
           <div class="small" style="opacity:.85;">Volume, stop fade, hotkeys, and sound source.</div>
         </div>
         <div class="modalActions">
-          <button class="btn small" id="sbSettingsClose" type="button">Close</button>
+          <button class="btn small" id="sbSettingsClose" type="button">Close <kbd aria-hidden="true">ESC</kbd></button>
         </div>
       </div>
 
       <div class="modalBody">
+        <div class="workspaceAppearance">
+                            <div class="field">
+                                <label for="workspaceTheme">Workspace appearance</label>
+                                <select id="workspaceTheme"><option value="dark">Dark</option><option value="light">Light</option></select>
+                            </div>
+                            <div class="small" id="workspaceThemeStatus" role="status">Operator and Soundboard only; Viewer settings are independent.</div>
+                        </div>
 
         <div class="card nested">
           <div class="cardHeader"><h2>Audio</h2></div>

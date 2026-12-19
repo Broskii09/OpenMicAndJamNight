@@ -1,19 +1,21 @@
 {
   "sourceRepository": "Broskii09/OMJN",
-  "sourceCommit": "208c6fbc73fe2d5e4ae54469a55a9608f3f82fa5",
-  "sourceRun": 50395866807,
-  "sourceArtifact": 17270689224,
-  "sourceManifestSha256": "f627124c92068c1b1a2cd60ee7f183360b7c4807b6c6c12ff09eccca3ce2395a",
-  "sourceRuntimeSha256": "6b626f4f5b0cc4cb8feb8d4245679431a1b941f17bc7aef4f68f56932e7016e1",
-  "hostedRuntimeSha256": "281c21154d21817436b43ec078c42ee38134ef7bec3920eb417b3583372c7cc9",
-  "hostedManifestSha256": "6b9075493462620afb5a7677d31524d3cba2a941f09161298b4ce6f16a6c1ae3",
+  "sourceCommit": "6a6d60830f68df242c5fcadb0acb178aabeb9058",
+  "sourceRun": 50421310007,
+  "sourceArtifact": 17282280809,
+  "sourceManifestSha256": "fe5a641090392f59c11328f5f122931bd1f142182b74f6d9b45658bb74ffe0da",
+  "sourceRuntimeSha256": "46a1d3165396206bb8bc2a69bc04bfea6ee515d9cfc318dca7aae154792d4620",
+  "hostedRuntimeSha256": "6fd8581d85ebc7ab9901d9a864689fd1703fd0ff0ead5fb8e239b527102c1e48",
+  "hostedManifestSha256": "ca2de22b1e0941a87c23b102e109c9536e8a1aa6f99c00b186ab1e0f3e6d7edc",
   "namespace": "openmicandjamnight-test",
-  "rollbackCommit": "5655a143df8267e88acc44b2ae23bc2f9cff8f73",
-  "rollbackBranch": "candidate-phase3e-29ce0f7",
-  "purpose": "Public TEST-only acceptance candidate; release gate requires both source certification runs to pass before publication",
+  "rollbackCommit": "5e3e74ae497075eb6e2b15c8692530c275910ce7",
+  "rollbackBranch": "candidate-phase3f-208c6fb",
+  "phase3eRollbackCommit": "5655a143df8267e88acc44b2ae23bc2f9cff8f73",
+  "phase3eRollbackBranch": "candidate-phase3e-29ce0f7",
+  "purpose": "Public TEST-only acceptance candidate; release gate requires both source certification runs and dedicated hosting validation to pass before publication",
   "certificationRuns": [
-    50395866807,
-    50395876400
+    50421310007,
+    50421316681
   ],
   "adaptations": [
     "shared.js: dedicated namespace; preserve source stamp",
