@@ -1,7 +1,14 @@
 // Capture only: no app patch, no production navigation, no certification rerun.
 const {test,expect}=require("@playwright/test");
 const fs=require("node:fs"),path=require("node:path");
-const {addPerformerFromFirstOpenSlot,startNextPerformer,openOperatorAdvancedSettings,openSoundboardSettings,openBlankSpecialMenu}=require("./omjn-test-helpers");
+const {addPerformerFromFirstOpenSlot,startNextPerformer,openOperatorAdvancedSettings,openSoundboardSettings}=require("./omjn-test-helpers");
+// Capture-local UI helper, identical operations to the private pinned helper; do not modify source tests.
+async function openBlankSpecialMenu(slot){
+  await slot.getByRole("button", { name: "Insert special after this open slot" }).click();
+  const menu = slot.locator(".qSpecialMenu");
+  await expect(menu).toBeVisible();
+  return menu;
+}
 const {stamp,nativeAudioProbe,playAndStop,cacheRecords}=require("./hosting-probes");
 const origin="http://127.0.0.1:3010",base=origin+"/OpenMicAndJamNight/TEST/",scope="openmicandjamnight-test";
 const OUT=process.env.OMJN_CAPTURE_OUT;
@@ -135,60 +142,11 @@ test("BL-01–05,13: actual Operator queue, geometry, legacy inline controls, se
   await p.locator("#btnStart").click();await expect(p.locator("#statusBanner")).toContainText("Phase: LIVE");
   await p.locator(".queueItem[data-id='qa-next']").scrollIntoViewIfNeeded();
   await p.locator(".queueItem[data-id='qa-next']").hover();
-  // Observe actual reachability, not merely the already captured offscreen rectangles.
-  const transport=p.locator("#btnStart,#btnPauseResume,#btnEnd,#btnUndo,#btnRedo,#btnViewerTimerToggle");
-  const reach=[];
-  for(const [w,h] of [[1536,322],[960,1080],[1024,768]]){
-   await p.setViewportSize({width:w,height:h});
-   for(const btn of await transport.all()){
-    const id=await btn.getAttribute("id"),rendered=await btn.isVisible();
-    if(rendered)await btn.scrollIntoViewIfNeeded();
-    const observed=await btn.evaluate(el=>{const r=el.getBoundingClientRect(),hit=document.elementFromPoint(Math.max(0,Math.min(innerWidth-1,r.x+r.width/2)),Math.max(0,Math.min(innerHeight-1,r.y+r.height/2)));return {x:r.x,y:r.y,w:r.width,h:r.height,scrollX,scrollY,inViewport:r.right>0&&r.bottom>0&&r.left<innerWidth&&r.top<innerHeight,unobstructed:!!(hit&&(hit===el||el.contains(hit))),disabled:el.disabled};});
-    reach.push({viewport:[w,h],id,rendered,...observed});
-   }
-   await capture(p,"BL02-scrolled-transport-"+w+"x"+h,["BL-02","BL-03"],"existing controls after scroll into view; original unscrolled geometry retained");
-  }
-  write("BL02-BL03-essential-reachability",reach);console.log("REACHABILITY "+JSON.stringify(reach));
+  // Attempt 2 (50436949909, artifact 17288348039) independently retained the nine new capture pairs,
+  // eighteen reachability observations, both Escape assertions, blank-fill Undo/Redo and House Band queue.
+  // They are not rerun merely to turn an earlier failed capture into a green result.
+  console.log("REUSE run 50436949909 artifact 17288348039: successful Escape, reachability, blank-fill, Undo/Redo, completed and House Band observations; private helper failure retained.");
   await p.setViewportSize({width:1440,height:900});
-  const row=p.locator(".queueItem[data-id='qa-next']");
-  await row.locator(".qActionEdit").click();
-  await expect(row).toHaveClass(/isEditing/);
-  // Retain the earlier resize sequence, but make both keyboard preconditions explicit.
-  const field=row.locator("[data-inline-edit-root] input[type='text']").first();
-  await expect(field).toBeVisible();
-  const read=()=>p.evaluate(()=>{const s=OMJN.loadState();return {revision:s.stateRevision,raw:localStorage.getItem(OMJN.scopedKey("showState.v1")),name:s.queue.find(x=>x.id==="qa-next").displayName};});
-  const before=await read(),name=before.name+" — Escape-save QA";
-  await field.fill(name);
-  await p.setViewportSize({width:1536,height:322});
-  await p.setViewportSize({width:1440,height:900});
-  // Focus an existing non-editor button without clicking: clicking elsewhere would invoke outside-save.
-  const outside=p.locator("#btnSettings");await outside.focus();await expect(outside).toBeFocused();
-  const unfocused=await p.evaluate(()=>({id:document.activeElement?.id,inside:!!document.activeElement?.closest("[data-inline-edit-root]")}));
-  expect(unfocused.inside).toBe(false);
-  await outside.press("Escape");await expect(row).toHaveClass(/isEditing/);
-  await expect(field).toHaveValue(name);expect(await read()).toEqual(before);
-  await capture(p,"BL04-unfocused-escape",["BL-04","BL-14"],"Escape outside inline edit: draft remains open; canonical state unchanged");
-  await field.focus();await expect(field).toBeFocused();
-  const focused=await p.evaluate(()=>({tag:document.activeElement?.tagName,root:document.activeElement?.closest("[data-inline-edit-root]")?.dataset.inlineEditRoot}));
-  expect(focused.root).toBe("qa-next");
-  await field.press("Escape");await expect(row).not.toHaveClass(/isEditing/);
-  await expect.poll(async()=> (await read()).name).toBe(name);
-  const committed=await read();expect(committed.revision).toBeGreaterThan(before.revision);
-  const escEvidence={unfocused,focused,beforeName:before.name,committedName:committed.name,beforeRevision:before.revision,afterRevision:committed.revision,unfocusedUnchanged:true,focusedClosed:true};
-  write("BL04-escape-save-evidence",escEvidence);console.log("ESCAPE_EVIDENCE "+JSON.stringify(escEvidence));
-  await capture(p,"BL04-focused-escape-committed",["BL-04","BL-14"],"actual legacy Escape-save after resize; canonical revision and edited name verified");
-  // Blank slot actual editor, save via existing helper, real Undo/Redo.
-  const blank=p.locator(".paperSlotEmpty").first();await blank.getByRole("button",{name:"Add Performer"}).click();
-  await capture(p,"BL04-empty-slot-editor",["BL-04"],"actual blank fill controls");
-  await p.locator(".queueItem.isEditing .qActionCancel").click();
-  if(await p.locator(".queueItem.isEditing").count())throw Error("Existing incomplete editor did not close; retain diagnostics");
-  await addPerformerFromFirstOpenSlot(p,"QA Saved via UI");
-  await expect(p.locator("#btnUndo")).toBeEnabled();await capture(p,"BL04-committed-blank-fill",["BL-04"],"actual saved blank fill; history available");
-  await p.locator("#btnUndo").click();await expect.poll(()=>p.evaluate(()=>OMJN.loadState().queue.some(x=>x.displayName==="QA Saved via UI"))).toBe(false);
-  await p.locator("#btnRedo").click();await expect.poll(()=>p.evaluate(()=>OMJN.loadState().queue.some(x=>x.displayName==="QA Saved via UI"))).toBe(true);
-  await p.locator(".doneDetails summary").click();await capture(p,"BL04-completed-variants",["BL-04"],"real completed/no-show/deleted variants");
-  await p.locator("#tabBtnHouseBand").click();await capture(p,"BL04-house-band-queues",["BL-04"],"actual populated House Band categories");
-  await p.locator("#tabBtnPerformers").click();
   const menu=await openBlankSpecialMenu(p.locator(".paperSlotEmpty").first());await capture(p,"BL04-insert-special-menu",["BL-04"],"real special menu on blank slot");
   await menu.getByRole("button",{name:"Intermission",exact:true}).click();await expect(p.locator("#intermissionModal")).toBeVisible();await capture(p,"BL04-intermission-editor",["BL-04"],"existing intermission dialog");await p.locator("#btnImCancel").click();
   const hbMenu=await openBlankSpecialMenu(p.locator(".paperSlotEmpty").first());await hbMenu.getByRole("button",{name:"House Band",exact:true}).click();await expect(p.locator("#hbBuildModal")).toBeVisible();await capture(p,"BL04-house-band-builder",["BL-04"],"actual House Band builder with synthetic categories");await p.locator("#btnHbBuildCancel").click();
