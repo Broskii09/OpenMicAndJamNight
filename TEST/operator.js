@@ -3,7 +3,7 @@
   // Pending/standby Operators retain the display but cannot interact with
   // its editing controls. The existing active layout is unchanged.
   const ownershipTargets = [...document.body.children].filter(el =>
-    el.tagName !== "SCRIPT" && !el.classList.contains("omjnRefreshPrompt")
+    el.tagName !== "SCRIPT" && el.id !== "operatorRefreshDock" && !el.classList.contains("omjnRefreshPrompt")
   ).map(el => ({el, originallyInert:el.inert}));
   const ownershipPanel = document.createElement("aside");
   ownershipPanel.id = "operatorOwnershipPanel";
@@ -431,7 +431,6 @@ setBgColor: document.getElementById("setBgColor"),
     syncSiteVersionBadge(detail);
     renderSiteUpdateDiagnostics(detail);
   });
-  window.addEventListener("resize", syncRefreshPromptOffset);
 
   let selectedId = null;
   // Inline per-row editor (Stage 2)
@@ -700,6 +699,7 @@ setBgColor: document.getElementById("setBgColor"),
 
   async function applyHistory(nextJson, direction){
     if(!OMJN.hasOperatorOwnership() || historyRestorePending) return false;
+    cancelPendingOutsideEditSave();
     const session = OMJN.getOperatorSession();
     const revision = OMJN.getCommittedRevision();
     const restore = {session,revision};
@@ -719,6 +719,11 @@ setBgColor: document.getElementById("setBgColor"),
         return false; // A later edit or ownership change invalidates this restore.
       }
       OMJN.prepareHistoryTimer(next,state);
+      const activeNow=isLiveishState(state),activeNext=isLiveishState(next);
+      const presentation=s=>JSON.stringify([s.phase,s.currentSlotId,s.timer,OMJN.computeCurrent(s),s.viewerPrefs,s.settings,s.showTitle]);
+      const disruptive=(activeNow||activeNext)&&presentation(next)!==presentation(state);
+      if(disruptive&&!confirmOwnerIntent((direction==="undo"?"Undo":"Redo")+" changes the active show, timer or on-air presentation. Apply this historical state?"))return false;
+      if(historyRestorePending!==restore||!OMJN.isOperatorSession(session)||OMJN.getCommittedRevision()!==revision||stack[stack.length-1]!==nextJson)return false;
       const previousJson = OMJN.captureHistorySnapshot(state);
       isApplyingHistory = true;
       return setState(next, { afterCommit:() => {
@@ -756,7 +761,10 @@ setBgColor: document.getElementById("setBgColor"),
       clearTimeout(queueUndoNoticeTimer);
       queueUndoNoticeTimer = null;
     }
-    if(els.queueUndoNotice) els.queueUndoNotice.hidden = true;
+    if(els.queueUndoNotice && !els.queueUndoNotice.hidden){
+      els.queueUndoNotice.hidden = true;
+      renderWorkspaceLayout();
+    }
   }
 
   function showQueueUndoNotice(message = "Deleted. Undo last action?"){
@@ -767,16 +775,13 @@ setBgColor: document.getElementById("setBgColor"),
     }
     els.queueUndoNoticeText.textContent = message;
     els.queueUndoNotice.hidden = false;
-    if(typeof els.queueUndoNotice.scrollIntoView === "function"){
-      requestAnimationFrame(() => {
-        try{
-          els.queueUndoNotice.scrollIntoView({ block:"nearest", inline:"nearest" });
-        }catch(_){}
-      });
-    }
+    // The independent sticky notice is available immediately after commit.
+    // Reconcile its measured space before the next paint; do not scroll away
+    // from the queue action or steal keyboard focus.
+    renderWorkspaceLayout();
     queueUndoNoticeTimer = setTimeout(() => {
       queueUndoNoticeTimer = null;
-      if(els.queueUndoNotice) els.queueUndoNotice.hidden = true;
+      hideQueueUndoNotice();
     }, 10000);
   }
 
@@ -784,6 +789,14 @@ setBgColor: document.getElementById("setBgColor"),
     if(!specialInsertMenuState) return;
     specialInsertMenuState = null;
     if(rerender) render();
+    else if(els.queue){
+      // A dialog can open without rebuilding the queue. Do not leave a live
+      // stale menu behind it, or require a second click to reopen it on Cancel.
+      for(const root of els.queue.querySelectorAll("[data-special-menu-root]")){
+        root.querySelector(":scope > .qSpecialMenu")?.remove();
+        root.querySelector(':scope > button[aria-expanded="true"]')?.setAttribute("aria-expanded", "false");
+      }
+    }
   }
 
   function isSponsorAdSlotsEnabled(){
@@ -1519,7 +1532,10 @@ setBgColor: document.getElementById("setBgColor"),
       inlineSavedNoticeTimer = null;
       if(inlineSavedSlotId === slotId){
         inlineSavedSlotId = null;
-        render();
+        // Expiry is presentation-only. Rebuilding the queue here can replace
+        // an action button between native pointer down and up (DYN-07/14).
+        // Keep all row, editor, menu and focus nodes intact.
+        els.queue?.querySelectorAll(".qInlineSavedChip").forEach(chip => chip.remove());
       }
     }, 1400);
   }
@@ -1617,6 +1633,16 @@ setBgColor: document.getElementById("setBgColor"),
     }
 
     if(!OMJN.hasOperatorOwnership() || !currentSlot) return false;
+    if(isLiveishState(state)&&state.currentSlotId===slotId){
+      const prior=JSON.stringify([OMJN.sanitizeText(currentSlot.displayName||""),String(currentSlot.slotTypeId||""),
+        currentSlot.minutesOverride??null,currentSlot.customTypeLabel||"",OMJN.sanitizeText(currentSlot.media?.donationUrl||""),
+        currentSlot.media?.mediaLayout||"NONE",currentSlot.intermissionMessage||"",currentSlot.featuredPerformersText||"",
+        isAllStarJamSlotTypeId(currentSlot.slotTypeId)?String(currentSlot.notes||""):""]);
+      const next=JSON.stringify([name,slotTypeId,minutesOverride,slotTypeId==="custom"?customLabel:"",
+        url,layout,slotTypeId==="intermission"?intermissionMessage:"",isAllStarJamSlotTypeId(slotTypeId)?featuredPerformersText:"",
+        isAllStarJamSlotTypeId(slotTypeId)?notes:""]);
+      if(prior!==next&&!confirmOwnerIntent('Apply identity, timing or presentation changes to the on-air item "'+intentName(currentSlot)+'"?'))return false;
+    }
     const saved = updateState(s => {
       const slot = s.queue.find(x => x.id === slotId);
       if(!slot) return;
@@ -2072,6 +2098,7 @@ setBgColor: document.getElementById("setBgColor"),
     btnHbEdit.type = "button";
     btnHbEdit.className = "btn small";
     btnHbEdit.textContent = "Edit set…";
+    btnHbEdit.dataset.hbSetEdit="true";
     btnHbEdit.style.marginTop = "8px";
     btnHbEdit.addEventListener("click", (e) => {
       e.preventDefault();
@@ -2153,6 +2180,7 @@ setBgColor: document.getElementById("setBgColor"),
     left.appendChild(fJamCast);
     left.appendChild(fUrl);
     left.appendChild(fNotes);
+    if(slot.slotTypeId==="houseband"&&!isPaperPlaceholder(slot))left.appendChild(fHB);
     selType.addEventListener("change", syncSpecialFields);
     syncSpecialFields();
 
@@ -2702,17 +2730,24 @@ function escapeHtml(s){
     if(presets.length < 2) return;
     const idx = Math.max(0, presets.findIndex(p => p.id === cfg.activePresetId));
     const next = (idx + (dir > 0 ? 1 : -1) + presets.length) % presets.length;
-    const nextId = presets[next].id;
-    if(!updateState(s => { ensureCrowdDefaults(s); s.viewerPrefs.crowdPrompts.activePresetId = nextId; }, { recordHistory:false })) return;
-    // If currently showing, restart timer on preset swap
-    scheduleCrowdAutoHide();
-    updateCrowdQuickButtons();
-    renderCrowdPromptPreview();
+    chooseCrowdPreset(presets[next].id);
+  }
+  function chooseCrowdPreset(id){
+    const cfg=getCrowdCfg(state),preset=cfg.presets?.find(p=>p.id===id);
+    const restore=()=>{if(els.setCrowdPreset)els.setCrowdPreset.value=cfg.activePresetId;};
+    if(!preset||id===cfg.activePresetId){restore();return false;}
+    if(cfg.enabled&&isLiveishState(state)&&!confirmOwnerIntent('Switch the on-air crowd prompt to "'+String(preset.name||preset.title||"Next prompt")+'"?')){restore();return false;}
+    if(!updateState(s=>{ensureCrowdDefaults(s);s.viewerPrefs.crowdPrompts.activePresetId=id;},{recordHistory:false})){restore();return false;}
+    scheduleCrowdAutoHide();updateCrowdQuickButtons();renderCrowdPromptPreview();return true;
   }
 
   function setCrowdEnabled(on){
-    if(!updateState(s => { ensureCrowdDefaults(s); s.viewerPrefs.crowdPrompts.enabled = !!on; }, { recordHistory:false })) return;
-    scheduleCrowdAutoHide();
+    if(on&&!getCrowdCfg(state).enabled&&isLiveishState(state)&&!confirmOwnerIntent("Show the selected crowd prompt on air?")){
+      if(els.setCrowdEnabled)els.setCrowdEnabled.checked=!!getCrowdCfg(state).enabled;
+      return false;
+    }
+    if(!updateState(s => { ensureCrowdDefaults(s); s.viewerPrefs.crowdPrompts.enabled = !!on; }, { recordHistory:false })) return false;
+    scheduleCrowdAutoHide();return true;
   }
 
   // Crowd prompt editor state
@@ -3850,6 +3885,7 @@ function escapeHtml(s){
 
     function saveCrowdPreset(){
       const data = readCrowdEditor();
+      if(getCrowdCfg(state).enabled&&isLiveishState(state)&&!confirmOwnerIntent("Update the visible on-air crowd prompt?"))return;
       const saved = updateState(s => {
         ensureCrowdDefaults(s);
         const cfg = s.viewerPrefs.crowdPrompts;
@@ -3876,6 +3912,7 @@ function escapeHtml(s){
         footer: base.footer || "",
         autoHideSeconds: clamp(parseInt(String(base.autoHideSeconds ?? 0), 10) || 0, 0, 60)
       };
+      if(getCrowdCfg(state).enabled&&isLiveishState(state)&&!confirmOwnerIntent('Create and switch the on-air crowd prompt to "'+preset.name+'"?'))return;
       updateState(s => {
         ensureCrowdDefaults(s);
         const cfg = s.viewerPrefs.crowdPrompts;
@@ -3890,7 +3927,11 @@ function escapeHtml(s){
       if(presets.length <= 1) return;
       const active = getActiveCrowdPreset(cfg);
       const label = active?.name || active?.title || "this prompt";
-      if(!confirm(`Delete "${label}"?`)) return;
+      const deletingIndex=presets.findIndex(p=>p.id===cfg.activePresetId);
+      const remaining=presets.filter(p=>p.id!==cfg.activePresetId);
+      const successor=remaining[Math.min(deletingIndex,remaining.length-1)];
+      const consequence=cfg.enabled&&isLiveishState(state)?' The visible prompt will switch to "'+String(successor?.name||successor?.title||"next prompt")+'".':"";
+      if(!confirmOwnerIntent('Delete "'+label+'"?'+consequence))return;
       const saved = updateState(s => {
         ensureCrowdDefaults(s);
         const cfg = s.viewerPrefs.crowdPrompts;
@@ -3915,8 +3956,7 @@ function escapeHtml(s){
     }
     if(els.setCrowdPreset){
       els.setCrowdPreset.addEventListener("change", () => {
-        const id = String(els.setCrowdPreset.value || "");
-        if(updateState(s => { ensureCrowdDefaults(s); s.viewerPrefs.crowdPrompts.activePresetId = id; }, { recordHistory:false })) scheduleCrowdAutoHide();
+        chooseCrowdPreset(String(els.setCrowdPreset.value || ""));
       });
     }
     if(els.btnCrowdSave) els.btnCrowdSave.addEventListener("click", saveCrowdPreset);
@@ -3942,6 +3982,8 @@ function escapeHtml(s){
       }
     }
 
+    const sponsorOnAir=()=>isLiveishState(state)&&!isAdSlotType(OMJN.computeCurrent(state)?.slotTypeId);
+    const approveSponsor=summary=>!sponsorOnAir()||confirmOwnerIntent(summary);
     async function handleSponsorUpload(file){
       if(!file) return;
       const operation = beginOperatorOperation();
@@ -3949,6 +3991,8 @@ function escapeHtml(s){
         const { blob, meta } = await OMJN.compressImageFile(file, { maxEdge: 1400, quality: 0.86, mime: "image/webp" });
         assertOperatorOperation(operation);
         if(!blob) return;
+        if(!approveSponsor("Show the new sponsor image on air?"))return;
+        assertOperatorOperation(operation);
         const assetId = OMJN.uid("sponsor");
         await stageOperatorAsset(operation, assetId, blob);
         assertOperatorOperation(operation);
@@ -3969,7 +4013,11 @@ function escapeHtml(s){
 
     if(els.setSponsorEnabled){
       els.setSponsorEnabled.addEventListener("change", () => {
-        updateState(s => { ensureSponsorBugDefaults(s); s.viewerPrefs.sponsorBug.enabled = !!els.setSponsorEnabled.checked; }, { recordHistory:false });
+        const enabled=!!els.setSponsorEnabled.checked;
+        if(enabled&&!state.viewerPrefs?.sponsorBug?.enabled&&!approveSponsor("Enable the sponsor image on air?")){
+          els.setSponsorEnabled.checked=false;return;
+        }
+        updateState(s => { ensureSponsorBugDefaults(s); s.viewerPrefs.sponsorBug.enabled = enabled; }, { recordHistory:false });
         updateSponsorPreviewAndStatus().catch(() => {});
       });
     }
@@ -3981,13 +4029,22 @@ function escapeHtml(s){
     }
     if(els.setSponsorSourceType){
       els.setSponsorSourceType.addEventListener("change", () => {
-        updateState(s => { ensureSponsorBugDefaults(s); s.viewerPrefs.sponsorBug.sourceType = els.setSponsorSourceType.value; }, { recordHistory:false });
+        const source=els.setSponsorSourceType.value,prior=state.viewerPrefs?.sponsorBug?.sourceType||"upload";
+        if(source===prior)return;
+        if(state.viewerPrefs?.sponsorBug?.enabled&&!approveSponsor("Change the on-air sponsor image source?")){
+          els.setSponsorSourceType.value=prior;return;
+        }
+        updateState(s => { ensureSponsorBugDefaults(s); s.viewerPrefs.sponsorBug.sourceType = source; }, { recordHistory:false });
         updateSponsorPreviewAndStatus().catch(() => {});
       });
     }
     if(els.setSponsorUrl){
       const onUrl = () => {
-        const v = String(els.setSponsorUrl.value || "").trim();
+        const v=String(els.setSponsorUrl.value||"").trim(),prior=String(state.viewerPrefs?.sponsorBug?.url||"");
+        if(v===prior)return; // change + blur must not issue a second commit or prompt
+        if(state.viewerPrefs?.sponsorBug?.enabled&&state.viewerPrefs.sponsorBug.sourceType==="url"&&!approveSponsor("Replace the on-air sponsor image URL?")){
+          els.setSponsorUrl.value=prior;return;
+        }
         updateState(s => { ensureSponsorBugDefaults(s); s.viewerPrefs.sponsorBug.url = v; }, { recordHistory:false });
         updateSponsorPreviewAndStatus().catch(() => {});
       };
@@ -4004,6 +4061,8 @@ function escapeHtml(s){
     }
     if(els.btnClearSponsorUpload){
       els.btnClearSponsorUpload.addEventListener("click", () => {
+        const sponsor=state.viewerPrefs?.sponsorBug;
+        if(sponsor?.enabled&&sponsor.sourceType==="upload"&&sponsor.uploadAssetId&&!approveSponsor("Remove the uploaded on-air sponsor image?"))return;
         updateState((s, afterCommit) => {
           ensureSponsorBugDefaults(s);
           const sb = s.viewerPrefs.sponsorBug;
@@ -4115,6 +4174,8 @@ function escapeHtml(s){
           assertOperatorOperation(operation);
           const imported = JSON.parse(text);
           if(!imported || typeof imported !== "object") throw new Error("Invalid file");
+          if(!confirmOwnerIntent("Import settings and replace included theme, slot defaults and Viewer settings?"))return;
+          assertOperatorOperation(operation);
           const saved = updateState(s => {
             if(imported.settings) s.settings = imported.settings;
             if(Array.isArray(imported.slotTypes) && imported.slotTypes.length) s.slotTypes = imported.slotTypes;
@@ -4131,7 +4192,7 @@ function escapeHtml(s){
 
     if(els.btnResetSettings){
       els.btnResetSettings.addEventListener("click", () => {
-        if(!confirm("Reset settings (theme, cues, slot types) back to defaults?")) return;
+        if(!confirmOwnerIntent("Reset settings (theme, cues, slot types) back to defaults?")) return;
         updateState(s => {
           const d = OMJN.defaultState();
           s.settings = d.settings;
@@ -4159,10 +4220,12 @@ function escapeHtml(s){
       const panels  = Array.from(els.settingsModal.querySelectorAll('.settingsPanel[data-panel]'));
 
       function activateSettingsTab(tabId){
+        if(!navBtns.some(btn => btn.dataset.tab === tabId)) tabId = "viewer";
         navBtns.forEach(btn => {
           const isActive = btn.dataset.tab === tabId;
           btn.classList.toggle("isActive", isActive);
           btn.setAttribute("aria-selected", isActive ? "true" : "false");
+          btn.tabIndex = isActive ? 0 : -1;
         });
         panels.forEach(p => {
           p.hidden = (p.dataset.panel !== tabId);
@@ -4170,8 +4233,35 @@ function escapeHtml(s){
         try{ localStorage.setItem(SETTINGS_TAB_KEY, tabId); }catch(_){}
       }
 
-      navBtns.forEach(btn => {
+      navBtns.forEach((btn,index) => {
+        const panel = panels.find(p => p.dataset.panel === btn.dataset.tab);
+        btn.id = "settingsTab-" + btn.dataset.tab;
+        btn.setAttribute("role","tab");
+        if(panel){
+          panel.id = "settingsPanel-" + btn.dataset.tab;
+          panel.setAttribute("role","tabpanel");
+          panel.setAttribute("aria-labelledby",btn.id);
+          btn.setAttribute("aria-controls",panel.id);
+        }
         btn.addEventListener("click", () => activateSettingsTab(btn.dataset.tab));
+        btn.addEventListener("keydown", event => {
+          let next = index;
+          if(event.key === "ArrowRight" || event.key === "ArrowDown") next = (index+1)%navBtns.length;
+          else if(event.key === "ArrowLeft" || event.key === "ArrowUp") next = (index+navBtns.length-1)%navBtns.length;
+          else if(event.key === "Home") next = 0;
+          else if(event.key === "End") next = navBtns.length-1;
+          else return;
+          event.preventDefault(); event.stopPropagation();
+          activateSettingsTab(navBtns[next].dataset.tab); navBtns[next].focus();
+        });
+      });
+      els.settingsModal.addEventListener("keydown", event => {
+        if(event.key !== "Tab" || els.settingsModal.hidden || [els.timerUpModal,els.intermissionModal,els.adModal,els.hbBuildModal,els.crowdEditorModal].some(el => el && !el.hidden)) return;
+        const focusable = getFocusableWithin(els.settingsModal).filter(el => el.tabIndex >= 0);
+        if(!focusable.length) return;
+        const first = focusable[0], last = focusable[focusable.length-1];
+        if(event.shiftKey && document.activeElement === first){event.preventDefault();last.focus();}
+        else if(!event.shiftKey && document.activeElement === last){event.preventDefault();first.focus();}
       });
 
       // Initial tab (remember last)
@@ -4317,7 +4407,7 @@ function escapeHtml(s){
     const trigger = document.createElement("button");
     trigger.type = "button";
     trigger.className = `btn tiny ${opts.compact ? "qBlankSpecialTrigger" : "qActionInsertSpecial"}`;
-    trigger.textContent = opts.compact ? "⋯" : "Insert Special";
+    trigger.textContent = opts.compact ? "Special" : "Insert Special";
     trigger.title = opts.compact
       ? "Insert a special slot after this open slot"
       : "Insert a special slot before or after this row";
@@ -5364,6 +5454,7 @@ function escapeHtml(s){
       els.queue.appendChild(details);
     }
 
+    refreshWorkspaceSelection();
     // Keep approximate showtimes current
     updateQueueEtaLabels();
   }
@@ -6203,6 +6294,7 @@ function renderKPIs(nowMs = Date.now()){
     const [next] = OMJN.computeNextTwo(state);
 
     els.kpiCurrent.textContent = current ? current.displayName : "—";
+    document.getElementById("operatorTransportCurrent").textContent = els.kpiCurrent.textContent;
     els.kpiNext.textContent = next ? next.displayName : "—";
 
     // Performers left = current (if LIVE/PAUSED) + queued
@@ -6224,16 +6316,29 @@ function renderKPIs(nowMs = Date.now()){
     }
   }
 
-  let operationNotice = null;
-  let operationNoticeTimer = null;
+  const routineNotices=[];
+  const ROUTINE_NOTICE_LIMIT=4; // provisional bounded capacity; keep existing seven-second lifetime
+  function removeRoutineNotice(notice){
+    clearTimeout(notice.timer);
+    const index=routineNotices.indexOf(notice);
+    if(index>=0)routineNotices.splice(index,1);
+    notice.node.remove();
+    const rail=document.getElementById("operatorRoutineNotices");
+    if(rail)rail.hidden=!routineNotices.length;
+  }
+  function clearRoutineNotices(){for(const notice of [...routineNotices])removeRoutineNotice(notice);}
   function toast(message, {tone="good"} = {}){
-    operationNotice = {message:String(message),tone};
-    clearTimeout(operationNoticeTimer);
-    renderStatusBanner();
-    const notice = operationNotice;
-    operationNoticeTimer = setTimeout(() => {
-      if(operationNotice === notice){ operationNotice = null; renderStatusBanner(); }
-    }, 7000);
+    const rail=document.getElementById("operatorRoutineNotices");
+    if(!rail)return;
+    const node=document.createElement("div");node.className="routineNotice";node.dataset.tone=tone;
+    const label=document.createElement("span");label.setAttribute("role","status");label.textContent=String(message);
+    const dismiss=document.createElement("button");dismiss.type="button";dismiss.className="btn tiny";dismiss.textContent="Dismiss";dismiss.setAttribute("aria-label","Dismiss notice: "+String(message));
+    node.append(label,dismiss);
+    const notice={node,timer:0};
+    dismiss.addEventListener("click",()=>removeRoutineNotice(notice));
+    if(routineNotices.length>=ROUTINE_NOTICE_LIMIT)removeRoutineNotice(routineNotices[0]);
+    routineNotices.push(notice);rail.hidden=false;rail.appendChild(node);
+    notice.timer=setTimeout(()=>removeRoutineNotice(notice),7000);
   }
 
   let lastClockTimerSample=null, clockRecovery=null;
@@ -6340,7 +6445,7 @@ function renderKPIs(nowMs = Date.now()){
     if(persistence.load === "replaced") els.statusBanner.appendChild(mk("Invalid saved state replaced — original preserved", "warn"));
     if(persistence.backup === "failed" || persistence.backup === "skipped") els.statusBanner.appendChild(mk("Recovery backup not updated", "warn"));
     els.statusBanner.appendChild(mk(`Queue: ${activeCount} active • ${doneCount} completed`));
-    if(operationNotice) els.statusBanner.appendChild(mk(operationNotice.message, operationNotice.tone));
+    // Persistent faults stay independent of the dismissible routine rail.
   }
 
   
@@ -6348,23 +6453,8 @@ function renderKPIs(nowMs = Date.now()){
     if(!els.lastCallPrompt) return;
     els.lastCallPrompt.classList.remove("isVisible");
     els.lastCallPrompt.hidden = true;
-    syncRefreshPromptOffset();
   }
 
-  function syncRefreshPromptOffset(){
-    try{
-      const root = document.documentElement;
-      if(!root) return;
-      let offset = 0;
-      if(els.lastCallPrompt && !els.lastCallPrompt.hidden && els.lastCallPrompt.classList.contains("isVisible")){
-        const rect = els.lastCallPrompt.getBoundingClientRect();
-        const baseBottom = window.matchMedia("(max-width: 640px)").matches ? 12 : 18;
-        const desiredBottom = Math.max(baseBottom, Math.ceil(window.innerHeight - rect.top + 12));
-        offset = Math.max(0, desiredBottom - baseBottom);
-      }
-      root.style.setProperty("--omjn-refresh-offset", `${offset}px`);
-    }catch(_){}
-  }
 
   function renderLastCallSettings(nowMs = getLastCallNowMs()){
     const info = getLastCallReminderInfo(state, nowMs);
@@ -6433,7 +6523,6 @@ function renderKPIs(nowMs = Date.now()){
 
     els.lastCallPrompt.hidden = false;
     els.lastCallPrompt.classList.add("isVisible");
-    syncRefreshPromptOffset();
   }
 
   function showLastCallReminderNow(){
@@ -6564,6 +6653,13 @@ function renderKPIs(nowMs = Date.now()){
     }
   }
 
+  // A UI tick must not replace the text node of a native command target
+  // when its meaning is unchanged. In particular, a WebKit down/up can
+  // straddle the 250ms tick. This changes presentation only, not commands.
+  function setOperatorControlText(el, text){
+    if(el && el.textContent !== text) el.textContent = text;
+  }
+
   function renderLiveControls(){
     const cur = OMJN.computeCurrent(state);
     const liveish = !!cur && (state.phase === "LIVE" || state.phase === "PAUSED");
@@ -6579,7 +6675,7 @@ function renderKPIs(nowMs = Date.now()){
         pauseWrap.classList.toggle("isPaused", paused);
         pauseWrap.classList.toggle("isDisabled", !timedLive);
       }
-      if(els.btnPauseResumeLabel) els.btnPauseResumeLabel.textContent = paused ? "Resume" : "Pause";
+      setOperatorControlText(els.btnPauseResumeLabel, paused ? "Resume" : "Pause");
       els.btnPauseResume.classList.toggle("isPaused", paused);
       els.btnPauseResume.classList.toggle("isDisabled", !timedLive);
       els.btnPauseResume.disabled = !timedLive;
@@ -6597,7 +6693,7 @@ function renderKPIs(nowMs = Date.now()){
         viewerWrap.classList.toggle("isPaused", showViewerTimer);
         viewerWrap.classList.remove("isDisabled");
       }
-      els.btnViewerTimerToggle.textContent = showViewerTimer ? "Hide Viewer Timer" : "Show Viewer Timer";
+      setOperatorControlText(els.btnViewerTimerToggle, showViewerTimer ? "Hide Viewer Timer" : "Show Viewer Timer");
       els.btnViewerTimerToggle.classList.toggle("isPaused", showViewerTimer);
       els.btnViewerTimerToggle.classList.remove("isDisabled");
       els.btnViewerTimerToggle.disabled = false;
@@ -6775,6 +6871,7 @@ function renderKPIs(nowMs = Date.now()){
     if(uiTickHandle) return;
     uiTickHandle = setInterval(() => {
       try{
+        if(workspacePending && !workspaceDraftOpen() && !workspacePreview && !workspaceMutations)syncWorkspacePreferences();
         recordClockTimerSample();
         const tickNow = Date.now();
         const lastCallNow = getLastCallNowMs();
@@ -6798,6 +6895,7 @@ function renderKPIs(nowMs = Date.now()){
 
 function renderTimerLine(){
     if(!els.timerLine) return;
+    OMJN.updateWarningOutline(els.timerLine.closest('.timerReadoutBlock'),state);
     const cur = OMJN.computeCurrent(state);
     const t = OMJN.computeTimer(state);
     const liveish = !!cur && (state.phase === "LIVE" || state.phase === "PAUSED");
@@ -6863,7 +6961,6 @@ function render(options = {}){
     renderCrowdPromptPreview();
     renderTimerLine();
     renderHouseBandCategories();
-    syncRefreshPromptOffset();
     if(els.intermissionModal && !els.intermissionModal.hidden) refreshIntermissionModalActions();
   }
 
@@ -6916,9 +7013,18 @@ function render(options = {}){
 
   // ---- House Band Set Builder Modal ----
 
+  let hbBuildOriginalSelection=null;
+  function hbSelectionIdentity(draft){
+    return JSON.stringify(Object.entries(draft?.cats||{}).filter(([,value])=>value.enabled&&value.memberId)
+      .map(([key,value])=>[key,value.memberId]).sort(([a],[b])=>a.localeCompare(b)));
+  }
   function openHbBuildModal(ctx){
+    // A nested builder is not an outside edit. Keep the outer draft until
+    // its own explicit or legacy outside-save action, including after Cancel.
+    cancelPendingOutsideEditSave();
     hbBuildCtx = ctx || { mode: "add" };
     hbBuildDraft = buildHbBuildDraftFromState(hbBuildCtx.slotId || null);
+    hbBuildOriginalSelection=hbSelectionIdentity(hbBuildDraft);
     if(!els.hbBuildModal) return;
     renderHbBuildModal();
     els.hbBuildModal.hidden = false;
@@ -6927,11 +7033,20 @@ function render(options = {}){
   }
 
   function closeHbBuildModal(){
+    const returnToEditor=hbBuildCtx?.mode==="edit"&&editingId===hbBuildCtx.slotId&&!els.hbBuildModal?.hidden&&OMJN.hasOperatorOwnership();
     hbBuildCtx = null;
     hbBuildDraft = null;
+    hbBuildOriginalSelection=null;
     if(!els.hbBuildModal) return;
     els.hbBuildModal.hidden = true;
-    document.body.classList.remove("modalOpen");
+    refreshModalOpenClass();
+    if(returnToEditor)document.querySelector(".queueItem.isEditing [data-hb-set-edit]")?.focus();
+  }
+  function requestCloseHbBuildModal(){
+    if(els.hbBuildModal?.hidden)return;
+    if(hbBuildDraft&&hbSelectionIdentity(hbBuildDraft)!==hbBuildOriginalSelection&&
+       !confirm("Discard the unsaved House Band lineup changes? The outer performer draft will be kept."))return;
+    closeHbBuildModal();
   }
 
   function buildHbBuildDraftFromState(slotId){
@@ -6944,9 +7059,11 @@ function render(options = {}){
       const suggestedId = suggested?.member?.id || null;
       let enabled = !!suggestedId;
       let memberId = suggestedId;
-      if(existing && Object.prototype.hasOwnProperty.call(existing, cat.key)){
+      if(existing){
+        // An absent key in a saved lineup means not selected, rather than
+        // accepting a newly suggested player when opening an existing set.
         enabled = !!existing[cat.key];
-        memberId = existing[cat.key] || null;
+        memberId = existing[cat.key] || suggestedId;
       }
       draft.cats[cat.key] = { enabled, memberId, suggestedId };
     }
@@ -7063,6 +7180,16 @@ function render(options = {}){
     const lineup = OMJN.buildHouseBandLineupFromSelections(state, selections);
 
     if(hbBuildCtx && hbBuildCtx.mode === "edit" && hbBuildCtx.slotId){
+      const target=state.queue.find(slot=>slot.id===hbBuildCtx.slotId);
+      if(!target||target.slotTypeId!=="houseband"||isPaperPlaceholder(target)){
+        alert("The House Band set changed. Close this builder and edit the saved set again.");return;
+      }
+      if(isLiveishState(state)&&state.currentSlotId===hbBuildCtx.slotId){
+        const current=OMJN.computeCurrent(state);
+        if(JSON.stringify(current?.hbSelections||{})!==JSON.stringify(selections)||JSON.stringify(current?.hbLineup||[])!==JSON.stringify(lineup)){
+          if(!confirmOwnerIntent("Replace the on-air House Band lineup?"))return;
+        }
+      }
       const saved = updateState(s => {
         const slot = (s.queue || []).find(x => x && x.id === hbBuildCtx.slotId);
         if(!slot) return;
@@ -7072,8 +7199,9 @@ function render(options = {}){
         slot.hbLineup = lineup;
       });
       if(!saved) return;
+      // setState rendered the new committed lineup, including the still-open
+      // outer draft. Closing now restores focus to that rebuilt editor.
       closeHbBuildModal();
-      render();
       return;
     }
 
@@ -7876,6 +8004,17 @@ function updateAdPreview(){
         if(!context || adCtx !== context || els.adModal?.hidden) throw new Error("Ad editor changed; retry.");
       };
 
+      const editedSlot=adCtx?.mode==="edit"&&adCtx.slotId?state.queue.find(x=>x.id===adCtx.slotId):null;
+      const activeEdit=!!editedSlot&&isLiveishState(state)&&state.currentSlotId===editedSlot.id;
+      if(goLive||activeEdit){
+        const name=OMJN.sanitizeText(els.adLabel?.value||editedSlot?.displayName||"Advertisement");
+        const arm=goLive&&isLiveishState(state)&&!activeEdit;
+        const existingArm=state.queue.find(x=>x.id===state.operatorPrefs?.armedNextSlotId);
+        const summary=arm?'Arm "'+name+'" after the current item'+(existingArm?', replacing armed "'+intentName(existingArm)+'"':'')+'?':
+          activeEdit?'Apply changes to the on-air advertisement "'+intentName(editedSlot)+'"?':'Go Live now with "'+name+'"?';
+        if(!confirmOwnerIntent(summary))return;
+        assertCurrentModal();
+      }
       if(adCtx?.mode === "edit" && adCtx.slotId){
         // Update existing slot in-place
         const kind = getAdKind();
@@ -7978,6 +8117,11 @@ function updateAdPreview(){
 
     const message = String(opts.message || "").trim() || "WE'LL BE RIGHT BACK";
     const goLive = opts.goLive === true;
+    if(goLive){
+      const armed=state.queue.find(x=>x.id===state.operatorPrefs?.armedNextSlotId);
+      const summary=isLiveishState(state)?'Arm "'+title+'" to start after the current item'+(armed?', replacing armed "'+intentName(armed)+'"':'')+'?':'Go Live now with "'+title+'"?';
+      if(!confirmOwnerIntent(summary))return {saved:false,armedNext:false};
+    }
     const afterPaperSlotNumber = Math.round(Number(opts.afterPaperSlotNumber || 0)) || null;
     const insertContext = opts.insertContext && typeof opts.insertContext === "object"
       ? { ...opts.insertContext }
@@ -8056,16 +8200,12 @@ function updateAdPreview(){
 
   function goLiveFromQueue(slotId){
     const slot = state.queue.find(x => x && x.id === slotId);
-    if(!slot || isPaperPlaceholder(slot) || isDoneStatus(slot.status)) return;
-
-    const liveish = isLiveishState(state);
-    if(liveish && state.currentSlotId === slotId) return;
-    if(liveish){
-      const replace = confirm("A performer is already live. Replace them with this performer now?");
-      if(!replace) return;
-      const keepQueued = confirm("Keep the current live item queued and switch now? Choose Cancel if you want to end it manually first.");
-      if(!keepQueued) return;
-    }
+    if(!slot||isPaperPlaceholder(slot)||slot.status!=="QUEUED"||!goLiveRowIds.has(slotId))return;
+    const liveish=isLiveishState(state),current=OMJN.computeCurrent(state);
+    if(liveish&&state.currentSlotId===slotId)return;
+    const summary=liveish?'Replace "'+intentName(current)+'" with "'+intentName(slot)+'" now, keeping the current item queued?':
+      'Go Live now: "'+intentName(slot)+'"?';
+    if(!confirmOwnerIntent(summary))return;
 
     updateState(s => {
       const current = (s.currentSlotId && s.currentSlotId !== slotId)
@@ -8089,39 +8229,119 @@ function updateAdPreview(){
   }
 
   
-  function guardedStart(){
-    // determine who would start
-    const pick = (state.queue || []).find(x => x && x.status === "QUEUED" && !isPaperPlaceholder(x));
-
-    if(!pick) return;
-    if(state.operatorPrefs?.startGuard){
-      const name = pick ? ((String(pick.slotTypeId || "") === "houseband") ? houseBandQueueTitle(pick.displayName || "") : (pick.displayName || "—")) : "—";
-      const ok = confirm(`Start now: "${name}"?`);
-      if(!ok) return;
+  // A1-S: owner-authoritative manual transport. No confirmation is
+  // awaited in the command receiver, and automatic AD_ENDED stays separate.
+  function confirmOwnerIntent(summary){
+    const session=OMJN.getOperatorSession(),revision=OMJN.getCommittedRevision();
+    const identity=OMJN.getCommittedStateIdentity();
+    if(session===null||!confirm(summary))return false;
+    return OMJN.isOperatorSession(session)&&OMJN.getCommittedRevision()===revision&&
+      OMJN.getCommittedStateIdentity()===identity;
+  }
+  const MANUAL_TRANSPORT=new Set(["OPERATOR_START","OPERATOR_END_TO_SPLASH","OPERATOR_RESET_TIMER"]);
+  function intentName(slot){
+    return String(slot?.slotTypeId||"")==="houseband"?houseBandQueueTitle(slot?.displayName||""):String(slot?.displayName||"—");
+  }
+  function firstStartTarget(){
+    return (state.queue||[]).find(x=>x&&x.status==="QUEUED"&&!isPaperPlaceholder(x))||null;
+  }
+  function manualTransportIntent(cmd){
+    const current=OMJN.computeCurrent(state),liveish=isLiveishState(state);
+    let target=null,armed=null,required=false,summary="";
+    if(cmd==="OPERATOR_START"){
+      if(state.phase!=="SPLASH"||state.currentSlotId)return null;
+      target=firstStartTarget();if(!target)return null;
+      required=!!state.operatorPrefs?.startGuard;
+      summary='Start now: "'+intentName(target)+'"?';
+    }else if(cmd==="OPERATOR_END_TO_SPLASH"){
+      if(!liveish||!current)return null;
+      target=current;
+      const timer=OMJN.computeTimer(state);
+      armed=(state.queue||[]).find(x=>x&&x.id===state.operatorPrefs?.armedNextSlotId&&x.status==="QUEUED"&&!isPaperPlaceholder(x))||null;
+      const early=timer.remainingMs>0,manual=timer.untimed||timer.durationMs<=0;
+      required=!!state.operatorPrefs?.endGuard||early||manual||!!armed;
+      summary='End "'+intentName(current)+'"'+(early?' before its timer expires':'')+
+        (armed?' and immediately start armed "'+intentName(armed)+'"?':' and return to Splash?');
+    }else if(cmd==="OPERATOR_RESET_TIMER"){
+      if(!liveish||!current||OMJN.computeTimer(state).durationMs<=0||isUntimedTimerSlot(current))return null;
+      target=current;required=true;summary='Reset the active timer for "'+intentName(current)+'" to its scheduled duration? Elapsed time will be reset.';
+    }else return null;
+    // Bound to the canonical state and exact effect, not a sender's cached
+    // Next name or a transient display clock value.
+    const binding=JSON.stringify([OMJN.getOperatorSession(),state.stateLineage||null,OMJN.getCommittedRevision(),
+      OMJN.getCommittedStateIdentity(),state.phase,state.currentSlotId||null,cmd,target.id,armed?.id||null]);
+    return {cmd,targetId:target.id,required,summary,binding};
+  }
+  function executeManualTransport(intent){
+    const current=manualTransportIntent(intent.cmd);
+    if(!OMJN.hasOperatorOwnership()||!current||current.binding!==intent.binding)return false;
+    if(intent.cmd==="OPERATOR_START")return start(intent.targetId);
+    if(intent.cmd==="OPERATOR_RESET_TIMER")return resetTimer();
+    if(endToSplash()){surfaceDueLastCallOnEnd();return true;}
+    return false;
+  }
+  function guardedTransport(cmd){
+    const intent=manualTransportIntent(cmd);
+    if(!intent||!OMJN.hasOperatorOwnership())return false;
+    if(intent.required&&!confirmOwnerIntent(intent.summary))return false;
+    return executeManualTransport(intent);
+  }
+  function guardedClick(cmd,event){
+    const applied=guardedTransport(cmd);
+    // A canceled or inapplicable command must not implicitly save a draft
+    // via the document's legacy outside-click handler.
+    if(!applied)event?.stopPropagation?.();
+    return applied;
+  }
+  function guardedStart(event){return guardedClick("OPERATOR_START",event);}
+  function guardedEnd(event){return guardedClick("OPERATOR_END_TO_SPLASH",event);}
+  function guardedResetTimer(event){return guardedClick("OPERATOR_RESET_TIMER",event);}
+  const remoteConfirmations=new Map();
+  const REMOTE_CONFIRM_TTL=15000; // existing command TTL; never auto-retry
+  const REMOTE_CONFIRM_LIMIT=32;
+  function handleRemoteManualTransport(msg){
+    const reject=reason=>({status:"rejected",reason});
+    const intent=manualTransportIntent(msg.cmd);
+    if(!intent)return reject("no applicable transport target");
+    const payload=msg.payload;
+    if(payload!=null&&(typeof payload!=="object"||Array.isArray(payload)||Object.keys(payload).length))return reject("unexpected transport payload");
+    const wall=Date.now(),mono=performance.now();
+    for(const [key,p] of remoteConfirmations){
+      if(wall>=p.expiresAt||mono>=p.expiresMono||p.session!==OMJN.getOperatorSession())remoteConfirmations.delete(key);
     }
-    start();
+    if(msg.confirmation!==undefined){
+      const p=remoteConfirmations.get(msg.confirmation);
+      // Consume before attempting any transaction. Rejected or failed saves
+      // require a new deliberate request, never replay the accepted token.
+      if(p)remoteConfirmations.delete(msg.confirmation);
+      if(!p||msg.protocol!==1||!msg.id||msg.id===p.requestId||msg.owner!==p.owner||
+         p.cmd!==msg.cmd||p.binding!==intent.binding||p.session!==OMJN.getOperatorSession()||
+         wall<p.issuedAt||mono<p.issuedMono||wall>=p.expiresAt||mono>=p.expiresMono){
+        return reject("confirmation expired or show/target changed; request again");
+      }
+      executeManualTransport(intent);return;
+    }
+    if(!intent.required){executeManualTransport(intent);return;}
+    if(msg.protocol!==1||!msg.id||!msg.owner)return reject("confirmation required; use the active Operator or refresh the requesting window");
+    if(remoteConfirmations.size>=REMOTE_CONFIRM_LIMIT)return reject("confirmation capacity reached; request again");
+    const challenge=OMJN.uid("confirm"),expiresAt=wall+REMOTE_CONFIRM_TTL;
+    remoteConfirmations.set(challenge,{requestId:msg.id,owner:msg.owner,cmd:msg.cmd,binding:intent.binding,
+      session:OMJN.getOperatorSession(),issuedAt:wall,issuedMono:mono,expiresAt,expiresMono:mono+REMOTE_CONFIRM_TTL});
+    return {status:"confirmation-required",challenge,summary:intent.summary,expiresAt};
   }
 
-  function guardedEnd(){
-    if(state.operatorPrefs?.endGuard && state.phase !== "SPLASH"){
-      const name = (state.queue.find(x=>x.id===state.currentSlotId)?.displayName) || "—";
-      const ok = confirm(`End performance and return to Splash? (Current: "${name}")`);
-      if(!ok) return;
-    }
-    if(endToSplash()) surfaceDueLastCallOnEnd();
-  }
-
-function start(){
-    const eligible = (x) => x && x.status === "QUEUED" && !isPaperPlaceholder(x);
-    const prePick = (state.queue || []).find(x => eligible(x));
-    if(!prePick) return;
-    const expectedStartAt = prePick ? (queueEtaMap.get(prePick.id) || null) : null;
-    updateState(s => {
+  function start(expectedId){
+    if(state.phase!=="SPLASH"||state.currentSlotId)return false;
+    const eligible=x=>x&&x.status==="QUEUED"&&!isPaperPlaceholder(x);
+    const prePick=firstStartTarget();
+    if(!prePick||prePick.id!==expectedId)return false;
+    const expectedStartAt=queueEtaMap.get(prePick.id)||null;
+    return updateState(s=>{
       pruneLeadingEmptyPaperSlots(s);
-      const pick = s.queue.find(x => eligible(x));
-      if(!pick) return;
-      if(expectedStartAt) pick.expectedStartAt = expectedStartAt;
-      activateSlotLive(s, pick, { pinToTop:true });
+      const pick=s.queue.find(x=>eligible(x));
+      if(!pick||pick.id!==expectedId)throw Error("Start target changed; request again.");
+      if(expectedStartAt)pick.expectedStartAt=expectedStartAt;
+      activateSlotLive(s,pick,{pinToTop:true});
     });
   }
 
@@ -8159,7 +8379,7 @@ function start(){
   }
 
   function resetTimer(){
-    updateState(s => {
+    return updateState(s => {
       const cur = s.queue.find(x=>x.id===s.currentSlotId);
       if(!cur) return;
       if(isUntimedTimerSlot(cur)) return;
@@ -8250,8 +8470,7 @@ function start(){
 
   function resetShow(){
     if(!OMJN.hasOperatorOwnership()) return;
-    const ok = confirm("Start a new show? This clears the queue and undo/redo history after a successful save. Images stay in browser storage. Export the current show first if needed.");
-    if(!ok) return;
+    if(!confirmOwnerIntent("Start a new show? This clears the queue and undo/redo history after a successful save. Images stay in browser storage. Export the current show first if needed."))return;
     const fresh = OMJN.defaultState();
     // Preserve user configuration, but CLEAR both queues (performers + house band)
     // Preserve slot types + theme/prefs
@@ -8290,6 +8509,8 @@ function start(){
       assertOperatorOperation(operation);
       if(!blob) return;
       if(!state.queue.some(slot=>slot.id===targetId)) throw new Error("Image target no longer exists.");
+      if(isLiveishState(state)&&state.currentSlotId===targetId&&!confirmOwnerIntent("Replace the image for the on-air performer?"))return;
+      assertOperatorOperation(operation);
       const assetId = OMJN.uid("asset");
       await stageOperatorAsset(operation, assetId, blob);
       assertOperatorOperation(operation);
@@ -8310,6 +8531,8 @@ function start(){
   function clearImage(slotIdOverride){
     const targetId = slotIdOverride || selectedId;
     if(!targetId) return;
+    if(isLiveishState(state)&&state.currentSlotId===targetId&&OMJN.computeCurrent(state)?.media?.imageAssetId&&
+       !confirmOwnerIntent("Clear the image for the on-air performer?"))return;
     updateState((s, afterCommit) => {
       const slot = s.queue.find(x=>x.id===targetId);
       if(!slot?.media?.imageAssetId) return;
@@ -8349,6 +8572,8 @@ function start(){
     const parsed = OMJN.prepareImportedState(JSON.parse(text));
     OMJN.ensureHouseBandQueues(parsed);
     normalizeQueueSpecialSlots(parsed);
+    if(!confirmOwnerIntent('Replace the current show with "'+String(parsed.showTitle||"Imported show")+'" and reset undo/redo history? Local media is retained.'))return false;
+    assertOperatorOperation(operation);
     // Persist exactly once before replacing the active state or clearing history.
     // Failed validation or persistence leaves the active show and history intact.
     if(!OMJN.publish(parsed, {replaceInvalid:true})) throw new Error("Unable to save imported show. Existing show retained.");
@@ -8485,7 +8710,380 @@ function start(){
     els.btnSettings?.focus?.();
   }
 
+  // A1-M: only the additive, scoped layout record. Appearance retains its
+  // existing separate authority; never store operational or audio settings.
+  const WORKSPACE_LAYOUT_KEY = OMJN.scopedKey("workspace.layout.v1");
+  const WORKSPACE_LAYOUT_LOCK = OMJN.scopedKey("workspace.layout.lock.v1");
+  const WORKSPACE_PRESET_LIMIT = 20;
+  const WORKSPACE_NAME_LIMIT = 64;
+  const WORKSPACE_RAW_LIMIT = 32768;
+  const workspaceDefaults = () => ({split:65, collapsed:false, density:"normal"});
+  const encodeWorkspace = layout => ({density:layout.density,queueRatio:layout.split/100,liveControlVisible:!layout.collapsed});
+  const decodeWorkspace = value => ({density:value.density,split:Math.round(value.queueRatio*100),collapsed:!value.liveControlVisible});
+  const emptyWorkspace = () => ({version:1,revision:0,lastUsed:{operator:encodeWorkspace(workspaceDefaults())},named:[]});
+  function workspaceShape(value,keys){
+    return !!value && typeof value==="object" && !Array.isArray(value) &&
+      Object.keys(value).length===keys.length && keys.every(key=>Object.hasOwn(value,key));
+  }
+  function validWorkspaceOperator(value){
+    return workspaceShape(value,["density","queueRatio","liveControlVisible"]) &&
+      ["compact","normal","spacious"].includes(value.density) &&
+      Number.isFinite(value.queueRatio) && value.queueRatio>=.45 && value.queueRatio<=.75 &&
+      Math.abs(value.queueRatio*100-Math.round(value.queueRatio*100))<1e-7 &&
+      typeof value.liveControlVisible==="boolean";
+  }
+  function workspaceName(value){
+    return typeof value==="string" ? value.trim().replace(/\s+/g," ") : "";
+  }
+  function parseWorkspaceRecord(raw){
+    if(raw===null)return emptyWorkspace();
+    if(typeof raw!=="string" || raw.length>WORKSPACE_RAW_LIMIT)throw Error("Layout record is too large or unavailable.");
+    let record;
+    try{record=JSON.parse(raw);}catch(_){throw Error("Layout record is malformed.");}
+    if(record?.version!==1)throw Error("Layout version is unsupported.");
+    if(!workspaceShape(record,["version","revision","lastUsed","named"]) ||
+       !Number.isSafeInteger(record.revision)||record.revision<0 ||
+       !workspaceShape(record.lastUsed,["operator"]) || !validWorkspaceOperator(record.lastUsed.operator) ||
+       !Array.isArray(record.named)||record.named.length>WORKSPACE_PRESET_LIMIT)throw Error("Layout record is invalid.");
+    const ids=new Set(),names=new Set();
+    for(const preset of record.named){
+      if(!workspaceShape(preset,["id","name","operator","theme"]) ||
+         typeof preset.id!=="string" || !/^[A-Za-z0-9_-]{1,100}$/.test(preset.id) ||
+         !preset.name || preset.name!==workspaceName(preset.name) || preset.name.length>WORKSPACE_NAME_LIMIT ||
+         /[\x00-\x1f\x7f]/.test(preset.name) || !validWorkspaceOperator(preset.operator) ||
+         !["dark","light"].includes(preset.theme) || ids.has(preset.id) ||
+         names.has(preset.name.toLowerCase()))throw Error("Saved workspace is invalid or duplicated.");
+      ids.add(preset.id);names.add(preset.name.toLowerCase());
+    }
+    return record;
+  }
+  // End pure layout model.
+  let workspaceLayout = workspaceDefaults();
+  let workspaceRecord = emptyWorkspace();
+  let workspaceRaw = undefined;
+  let workspaceInvalid = false;
+  let workspacePending = false;
+  let workspacePreview = false;
+  let workspaceMutations = 0;
+  let workspaceSelectedId = null;
+  let workspaceFrame = 0;
+  const workspaceById = id => document.getElementById(id);
+  function workspaceStatus(message,warning=false){
+    setOperatorControlText(workspaceById("workspaceLayoutStatus"),message);
+    const notice=workspaceById("workspaceLayoutNotice");
+    notice.hidden=!warning;
+    setOperatorControlText(notice,warning?message:"");
+  }
+  function renderWorkspacePresets(preferred){
+    const select=workspaceById("workspacePreset");
+    const selected=preferred??select.value;
+    select.replaceChildren(new Option("Choose a workspace",""));
+    for(const preset of workspaceRecord.named)select.append(new Option(preset.name,preset.id));
+    select.value=workspaceRecord.named.some(p=>p.id===selected)?selected:"";
+    for(const id of ["btnWorkspaceLoadPreset","btnWorkspaceRenamePreset","btnWorkspaceUpdatePreset","btnWorkspaceDeletePreset"]){
+      workspaceById(id).disabled=!select.value;
+    }
+  }
+  function adoptWorkspace(record,raw,selected){
+    workspaceRecord=record;workspaceRaw=raw;workspaceInvalid=false;
+    workspaceLayout=decodeWorkspace(record.lastUsed.operator);
+    renderWorkspacePresets(selected);renderWorkspaceLayout();
+  }
+  function workspaceDraftOpen(){
+    return !!editingId || document.body.classList.contains("modalOpen") || archiveBusy || !!historyRestorePending;
+  }
+  function syncWorkspacePreferences(initial=false){
+    if(!initial && (workspaceDraftOpen() || workspacePreview || workspaceMutations)){
+      workspacePending=true;return;
+    }
+    workspacePending=false;
+    try{
+      const raw=localStorage.getItem(WORKSPACE_LAYOUT_KEY);
+      if(!initial && raw===workspaceRaw && !workspaceInvalid)return;
+      try{
+        adoptWorkspace(parseWorkspaceRecord(raw),raw);
+        workspaceStatus(raw===null?"Using default workspace.":"Workspace restored.");
+      }catch(error){
+        // Preserve the exact unsupported or malformed bytes until explicit
+        // scoped reset. Do not silently replace them with the defaults.
+        workspaceRaw=raw;workspaceInvalid=true;workspaceRecord=emptyWorkspace();
+        workspaceLayout=workspaceDefaults();renderWorkspacePresets();renderWorkspaceLayout();
+        workspaceStatus(error.message+" Existing bytes preserved; use Reset layout to recover.",true);
+      }
+    }catch(_){
+      workspaceInvalid=true;
+      workspaceStatus("Workspace storage unavailable; current layout retained.",true);
+    }
+  }
+  function workspaceNamed(record,id){
+    const preset=record.named.find(p=>p.id===id);
+    if(!preset)throw Error("Saved workspace changed or was removed. Select it again.");
+    return preset;
+  }
+  function checkedWorkspaceName(value,record,except){
+    const name=workspaceName(value);
+    if(!name||name.length>WORKSPACE_NAME_LIMIT||/[\x00-\x1f\x7f]/.test(name))throw Error("Enter a workspace name of 1–64 characters.");
+    if(record.named.some(p=>p.id!==except&&p.name.toLowerCase()===name.toLowerCase()))throw Error("That workspace name already exists. Select it to update explicitly.");
+    return name;
+  }
+  async function mutateWorkspace(change,{resetRaw,selected,message="Workspace saved.",theme=null}={}){
+    if(!OMJN.hasOperatorOwnership())return false;
+    const session=OMJN.getOperatorSession();
+    workspaceMutations++;
+    try{
+      if(!navigator.locks?.request)throw Error("Workspace preference coordination unavailable.");
+      return await navigator.locks.request(WORKSPACE_LAYOUT_LOCK,{mode:"exclusive"},()=>{
+        if(!OMJN.isOperatorSession(session))throw Error("Operator control changed; retry the workspace action.");
+        const prior=localStorage.getItem(WORKSPACE_LAYOUT_KEY);
+        let record;
+        if(resetRaw!==undefined){
+          if(prior!==resetRaw)throw Error("Layout changed while reset was pending. Review it again.");
+          try{record=parseWorkspaceRecord(prior);}catch(_){record=emptyWorkspace();}
+        }else record=parseWorkspaceRecord(prior);
+        const outcome=change(record)||{};
+        if(record.revision>=Number.MAX_SAFE_INTEGER)throw Error("Layout revision limit reached.");
+        record.revision++;
+        const next=JSON.stringify(record);
+        parseWorkspaceRecord(next);
+        if(localStorage.getItem(WORKSPACE_LAYOUT_KEY)!==prior)throw Error("Layout changed in another window; retry.");
+        localStorage.setItem(WORKSPACE_LAYOUT_KEY,next);
+        if(localStorage.getItem(WORKSPACE_LAYOUT_KEY)!==next)throw Error("Layout write could not be verified.");
+        adoptWorkspace(record,next,outcome.selected??selected);
+        workspaceStatus(message);
+        if(typeof theme==="function"){
+          const choice=theme(outcome);
+          if(choice){
+            // Deliberately separate saves: a failed theme never reports an
+            // atomic preset load or rolls back another writer's appearance.
+            const themeControl=workspaceById("workspaceTheme"),status=workspaceById("workspacePresetThemeStatus");
+            try{
+              themeControl.value=choice;
+              themeControl.dispatchEvent(new Event("change",{bubbles:true}));
+              const saved=JSON.parse(localStorage.getItem(OMJN.scopedKey("workspace.appearance.v1"))||"null");
+              const ok=saved?.version===1&&saved.theme===choice&&document.body.dataset.workspaceTheme===choice;
+              setOperatorControlText(status,ok?"Layout saved; shared theme saved separately.":"Layout saved; shared theme not saved. Review appearance settings.");
+            }catch(_){setOperatorControlText(status,"Layout saved; shared theme could not be verified.");}
+          }else setOperatorControlText(workspaceById("workspacePresetThemeStatus"),"Layout saved; shared theme unchanged.");
+        }
+        return true;
+      });
+    }catch(error){
+      // Do not pretend a preview or an unverified write was persisted.
+      try{
+        const actual=localStorage.getItem(WORKSPACE_LAYOUT_KEY);
+        try{adoptWorkspace(parseWorkspaceRecord(actual),actual);}
+        catch(_){workspaceRaw=actual;workspaceInvalid=true;workspaceRecord=emptyWorkspace();workspaceLayout=workspaceDefaults();renderWorkspacePresets();renderWorkspaceLayout();}
+      }catch(_){workspaceLayout=decodeWorkspace(workspaceRecord.lastUsed.operator);renderWorkspaceLayout();}
+      workspaceStatus("Workspace not saved: "+(error?.message||String(error)),true);
+      return false;
+    }finally{workspaceMutations--;}
+  }
+  function persistWorkspaceLayout(change){
+    return mutateWorkspace(record=>{
+      record.lastUsed.operator=encodeWorkspace({...decodeWorkspace(record.lastUsed.operator),...change});
+    });
+  }
+
+  function workspaceBounds(){
+    const width = workspaceById("operatorWorkspaceBody").clientWidth - 24;
+    const low = Math.max(45, Math.ceil(500 / Math.max(1,width) * 100));
+    const high = Math.min(75, Math.floor(100 - 320 / Math.max(1,width) * 100));
+    return {width,low,high,canSplit:low <= high};
+  }
+
+  function renderWorkspaceLayout(){
+    const body = document.body;
+    const split = workspaceById("workspaceSplitter");
+    const detail = workspaceById("operatorLivePanel");
+    const collapse = workspaceById("btnWorkspaceCollapse");
+    const bounds = workspaceBounds();
+    const effective = bounds.canSplit ? Math.max(bounds.low,Math.min(bounds.high,workspaceLayout.split)) : workspaceLayout.split;
+    body.dataset.workspaceMode = workspaceLayout.collapsed ? "collapsed" : bounds.canSplit ? "split" : "stack";
+    body.dataset.workspaceDensity = workspaceLayout.density;
+    body.style.setProperty("--workspace-queue-width", Math.round(bounds.width * effective / 100) + "px");
+    if(workspaceLayout.collapsed && detail.contains(document.activeElement)) collapse.focus();
+    detail.hidden = workspaceLayout.collapsed;
+    workspaceById("btnWorkspaceDetails").hidden = workspaceLayout.collapsed || bounds.canSplit;
+    split.hidden = workspaceLayout.collapsed || !bounds.canSplit;
+    setOperatorControlText(collapse, workspaceLayout.collapsed ? "Expand Live Control" : "Collapse Live Control");
+    collapse.setAttribute("aria-expanded", String(!workspaceLayout.collapsed));
+    if(bounds.canSplit){
+      split.setAttribute("aria-valuemin", String(bounds.low));
+      split.setAttribute("aria-valuemax", String(bounds.high));
+      split.setAttribute("aria-valuenow", String(effective));
+      split.setAttribute("aria-valuetext", effective + "% queue width");
+    }
+    workspaceById("workspaceSplit").value = String(workspaceLayout.split);
+    workspaceById("workspaceDensity").value = workspaceLayout.density;
+    workspaceById("workspaceCollapse").checked = workspaceLayout.collapsed;
+    workspaceById("workspaceSplitValue").textContent = workspaceLayout.split + "% preferred; " + (workspaceLayout.collapsed ? "Live Control collapsed" : bounds.canSplit ? effective + "% effective" : "stacked for available width");
+    const strip = workspaceById("operatorTransport");
+    const header = workspaceById("operatorWorkspaceHeader");
+    const gap = parseFloat(getComputedStyle(header.parentElement).rowGap) || 0;
+    const noticeHeight = els.queueUndoNotice.hidden ? 0 : els.queueUndoNotice.offsetHeight;
+    const noticeSpace = noticeHeight ? noticeHeight + gap : 0;
+    const lastCallHeight = els.lastCallPrompt.hidden ? 0 : els.lastCallPrompt.offsetHeight;
+    const lastCallSpace = lastCallHeight ? lastCallHeight + gap : 0;
+    const refreshSpace = workspaceById("operatorRefreshDock").offsetHeight;
+    const panelMode = (bounds.canSplit || workspaceLayout.collapsed) && innerWidth >= 900 &&
+      innerHeight - header.offsetHeight - strip.offsetHeight - noticeSpace - lastCallSpace - refreshSpace >= 270;
+    body.dataset.workspaceScroll = panelMode ? "panels" : "document";
+    // Reserve actual flow space, then prioritize the short-lived Undo and
+    // Last Call above routine refresh when the viewport cannot pin every rail.
+    // A rail that cannot fit remains in normal scroll flow, never over controls.
+    const stickyLastCall = !panelMode && lastCallHeight > 0 && innerHeight - noticeSpace - lastCallSpace >= 120;
+    const stickyRefresh = !panelMode && refreshSpace > 0 && (!lastCallHeight || stickyLastCall) &&
+      innerHeight - noticeSpace - (stickyLastCall ? lastCallSpace : 0) - refreshSpace >= 120;
+    const pinnedRefresh = stickyRefresh ? refreshSpace : 0;
+    const pinnedFeedback = pinnedRefresh + noticeSpace + (stickyLastCall ? lastCallSpace : 0);
+    const sticky = !panelMode && innerHeight - strip.offsetHeight - pinnedFeedback >= 120;
+    body.dataset.workspaceLastCallSticky = String(stickyLastCall);
+    body.dataset.workspaceRefreshSticky = String(stickyRefresh);
+    body.dataset.workspaceSticky = String(sticky);
+    body.style.setProperty("--operator-refresh-space", refreshSpace + "px");
+    body.style.setProperty("--operator-undo-top", pinnedRefresh + "px");
+    body.style.setProperty("--operator-last-call-top", (pinnedRefresh + noticeSpace) + "px");
+    body.style.setProperty("--operator-undo-offset", pinnedFeedback + "px");
+    const scrollPadding = panelMode ? 0 : pinnedFeedback + (sticky ? strip.offsetHeight + gap : 0);
+    document.documentElement.style.setProperty("--operator-scroll-padding", scrollPadding + "px");
+  }
+
+  function scheduleWorkspaceLayout(){
+    if(workspaceFrame) return;
+    workspaceFrame = requestAnimationFrame(() => {workspaceFrame = 0; renderWorkspaceLayout();});
+  }
+
+  function refreshWorkspaceSelection(){
+    for(const row of els.queue.querySelectorAll(".queueItem")) row.classList.toggle("isWorkspaceSelected", row.dataset.id === workspaceSelectedId);
+  }
+
+  function bindWorkspaceLayout(){
+    const split = workspaceById("workspaceSplitter");
+    const resizeValue = value => {
+      const b=workspaceBounds();
+      return b.canSplit&&!workspaceLayout.collapsed ? Math.max(b.low,Math.min(b.high,Math.round(value))) : null;
+    };
+    split.addEventListener("keydown",event=>{
+      const b=workspaceBounds(),current=Number(split.getAttribute("aria-valuenow"));
+      const values={ArrowLeft:current-2,ArrowRight:current+2,Home:b.low,End:b.high};
+      if(event.key===" "||event.key==="Enter"||Object.hasOwn(values,event.key)){
+        event.preventDefault();event.stopPropagation();
+        if(Object.hasOwn(values,event.key)){
+          const value=resizeValue(values[event.key]);
+          if(value!==null)void persistWorkspaceLayout({split:value});
+        }
+      }
+    });
+    let pointer=null,dragStart=null;
+    split.addEventListener("pointerdown",event=>{
+      if(event.button!==0||!OMJN.hasOperatorOwnership()||pointer!==null||workspaceMutations)return;
+      event.preventDefault();split.focus();pointer=event.pointerId;dragStart=workspaceLayout.split;workspacePreview=true;
+      split.setPointerCapture(pointer);
+    });
+    split.addEventListener("pointermove",event=>{
+      if(event.pointerId!==pointer)return;
+      const rect=workspaceById("operatorWorkspaceBody").getBoundingClientRect();
+      const value=resizeValue((event.clientX-rect.left-12)/Math.max(1,workspaceBounds().width)*100);
+      if(value!==null){workspaceLayout={...workspaceLayout,split:value};renderWorkspaceLayout();}
+    });
+    for(const type of ["pointerup","pointercancel","lostpointercapture"])split.addEventListener(type,event=>{
+      if(event.pointerId!==pointer)return;
+      const value=workspaceLayout.split,initial=dragStart;
+      pointer=null;dragStart=null;workspacePreview=false;
+      if(type==="pointerup"&&value!==initial&&OMJN.hasOperatorOwnership())void persistWorkspaceLayout({split:value});
+      else{workspaceLayout=decodeWorkspace(workspaceRecord.lastUsed.operator);renderWorkspaceLayout();}
+    });
+    const collapse=workspaceById("btnWorkspaceCollapse");
+    collapse.addEventListener("click",()=>void persistWorkspaceLayout({collapsed:!workspaceLayout.collapsed}));
+    workspaceById("workspaceCollapse").addEventListener("change",event=>void persistWorkspaceLayout({collapsed:event.target.checked}));
+    const range=workspaceById("workspaceSplit");
+    range.addEventListener("input",event=>{
+      if(!OMJN.hasOperatorOwnership())return;
+      workspacePreview=true;workspaceLayout={...workspaceLayout,split:Number(event.target.value)};renderWorkspaceLayout();
+    });
+    range.addEventListener("change",event=>{workspacePreview=false;void persistWorkspaceLayout({split:Number(event.target.value)});});
+    const cancelRange=()=>{if(workspacePreview&&pointer===null){workspacePreview=false;workspaceLayout=decodeWorkspace(workspaceRecord.lastUsed.operator);renderWorkspaceLayout();}};
+    range.addEventListener("pointercancel",cancelRange);range.addEventListener("blur",cancelRange);
+    workspaceById("workspaceDensity").addEventListener("change",event=>void persistWorkspaceLayout({density:event.target.value}));
+    const reset=workspaceById("btnWorkspaceLayoutReset");
+    reset.addEventListener("click",()=>{
+      if(!OMJN.hasOperatorOwnership())return;
+      const raw=workspaceRaw,invalid=workspaceInvalid;
+      if(raw===undefined){workspaceStatus("Layout storage unavailable; reset cannot be verified.",true);return;}
+      if(!confirm(invalid?"Replace the unreadable layout record with defaults? Saved workspaces in that record may be lost. Show, media and theme are unchanged.":"Reset current layout to defaults? Named workspaces, theme and show are unchanged."))return;
+      void mutateWorkspace(record=>{record.lastUsed.operator=encodeWorkspace(workspaceDefaults());},{resetRaw:raw,message:"Workspace layout reset."});
+    });
+    const presetSelect=workspaceById("workspacePreset"),nameInput=workspaceById("workspacePresetName");
+    presetSelect.addEventListener("change",()=>{
+      nameInput.value=workspaceRecord.named.find(p=>p.id===presetSelect.value)?.name||"";
+      for(const id of ["btnWorkspaceLoadPreset","btnWorkspaceRenamePreset","btnWorkspaceUpdatePreset","btnWorkspaceDeletePreset"])workspaceById(id).disabled=!presetSelect.value;
+    });
+    workspaceById("btnWorkspaceSavePreset").addEventListener("click",()=>{
+      const name=nameInput.value,operator=encodeWorkspace(workspaceLayout),theme=document.body.dataset.workspaceTheme;
+      void mutateWorkspace(record=>{
+        if(record.named.length>=WORKSPACE_PRESET_LIMIT)throw Error("Workspace limit reached (20). Delete a saved workspace first.");
+        const preset={id:OMJN.uid("layout"),name:checkedWorkspaceName(name,record),operator,theme};
+        record.named.push(preset);return {selected:preset.id};
+      },{message:"Named workspace saved."});
+    });
+    workspaceById("btnWorkspaceLoadPreset").addEventListener("click",()=>{
+      const id=presetSelect.value,applyTheme=workspaceById("workspaceApplyTheme").checked;
+      void mutateWorkspace(record=>{
+        const preset=workspaceNamed(record,id);
+        record.lastUsed.operator={...preset.operator};return {selected:id,theme:preset.theme};
+      },{message:"Named layout applied.",theme:outcome=>applyTheme?outcome.theme:null});
+    });
+    workspaceById("btnWorkspaceRenamePreset").addEventListener("click",()=>{
+      const id=presetSelect.value,name=nameInput.value;
+      void mutateWorkspace(record=>{workspaceNamed(record,id).name=checkedWorkspaceName(name,record,id);return {selected:id};},{message:"Named workspace renamed."});
+    });
+    workspaceById("btnWorkspaceUpdatePreset").addEventListener("click",()=>{
+      const id=presetSelect.value,prior=workspaceRecord.named.find(p=>p.id===id);
+      if(!prior||!confirm("Overwrite saved workspace "+prior.name+" with the current layout and theme?"))return;
+      const operator=encodeWorkspace(workspaceLayout),theme=document.body.dataset.workspaceTheme,expected=JSON.stringify(prior);
+      void mutateWorkspace(record=>{
+        const preset=workspaceNamed(record,id);
+        if(JSON.stringify(preset)!==expected)throw Error("Saved workspace changed; review before overwriting.");
+        preset.operator=operator;preset.theme=theme;return {selected:id};
+      },{message:"Named workspace updated."});
+    });
+    workspaceById("btnWorkspaceDeletePreset").addEventListener("click",()=>{
+      const id=presetSelect.value,prior=workspaceRecord.named.find(p=>p.id===id);
+      if(!prior||!confirm("Delete saved workspace "+prior.name+"? Current layout and show are unchanged."))return;
+      const expected=JSON.stringify(prior);
+      void mutateWorkspace(record=>{
+        if(JSON.stringify(workspaceNamed(record,id))!==expected)throw Error("Saved workspace changed; review before deleting.");
+        record.named=record.named.filter(p=>p.id!==id);return {selected:""};
+      },{message:"Named workspace deleted."});
+    });
+    const details = workspaceById("btnWorkspaceDetails");
+    details.addEventListener("click", () => {
+      if(!OMJN.hasOperatorOwnership()) return;
+      const panel = workspaceById("operatorLivePanel");
+      panel.scrollIntoView({block:"start",inline:"nearest"});
+    });
+    for(const button of [collapse,reset,details]) button.addEventListener("keydown", event => {
+      if(event.key === " " || event.key === "Enter") event.stopPropagation();
+    });
+    els.queue.addEventListener("click", event => {
+      if(!OMJN.hasOperatorOwnership() || event.target.closest("button,input,select,textarea,label,a,summary,.dragHandle,.qExpander,[data-special-menu-root]")) return;
+      const row = event.target.closest(".queueItem");
+      if(row && !row.classList.contains("isEditing")){
+        workspaceSelectedId = row.dataset.id;
+        refreshWorkspaceSelection();
+      }
+    });
+    window.addEventListener("resize",scheduleWorkspaceLayout);
+    const observer = new ResizeObserver(scheduleWorkspaceLayout);
+    for(const id of ["operatorWorkspaceBody","operatorWorkspaceHeader","operatorTransport","queueUndoNotice","lastCallPrompt","operatorRefreshDock"]) observer.observe(workspaceById(id));
+    syncWorkspacePreferences(true);
+    window.addEventListener("storage",event=>{if(event.key===WORKSPACE_LAYOUT_KEY||event.key===null)syncWorkspacePreferences();});
+    window.addEventListener("focus",()=>syncWorkspacePreferences());
+    window.addEventListener("pageshow",()=>syncWorkspacePreferences());
+  }
+
 function bind(){
+    bindWorkspaceLayout();
     // initial select options
     fillTypeSelect(els.addType, { excludeSpecial:true });
 toggleCustomAddFields();
@@ -8596,8 +9194,19 @@ toggleCustomAddFields();
 
 
     // House Band Set Builder modal
-    if(els.btnHbBuildClose) els.btnHbBuildClose.addEventListener("click", (e) => { e.preventDefault(); closeHbBuildModal(); });
-    if(els.btnHbBuildCancel) els.btnHbBuildCancel.addEventListener("click", (e) => { e.preventDefault(); closeHbBuildModal(); });
+    if(els.btnHbBuildClose) els.btnHbBuildClose.addEventListener("click", (e) => { e.preventDefault(); requestCloseHbBuildModal(); });
+    if(els.btnHbBuildCancel) els.btnHbBuildCancel.addEventListener("click", (e) => { e.preventDefault(); requestCloseHbBuildModal(); });
+    els.hbBuildModal?.addEventListener("keydown",event=>{
+      if(!OMJN.hasOperatorOwnership()||els.hbBuildModal.hidden)return;
+      if(event.key==="Escape"){
+        event.preventDefault();event.stopPropagation();requestCloseHbBuildModal();return;
+      }
+      if(event.key!=="Tab")return;
+      const controls=getFocusableWithin(els.hbBuildModal),first=controls[0],last=controls.at(-1);
+      if(!first)return;
+      if(event.shiftKey&&document.activeElement===first){event.preventDefault();last.focus();}
+      else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first.focus();}
+    });
     if(els.btnHbBuildEnableAll) els.btnHbBuildEnableAll.addEventListener("click", (e) => { e.preventDefault(); enableAllHbBuild(); });
     if(els.btnHbBuildClearAll) els.btnHbBuildClearAll.addEventListener("click", (e) => { e.preventDefault(); clearAllHbBuild(); });
     if(els.btnHbBuildSave) els.btnHbBuildSave.addEventListener("click", (e) => { e.preventDefault(); commitHbBuild(); });
@@ -8705,10 +9314,7 @@ els.showTitle.addEventListener("input", () => {
     els.btnUndo.addEventListener("click", undo);
     els.btnRedo.addEventListener("click", redo);
     if(els.btnQueueUndoNotice){
-      els.btnQueueUndoNotice.addEventListener("click", () => {
-        hideQueueUndoNotice();
-        undo();
-      });
+      els.btnQueueUndoNotice.addEventListener("click", () => { void undo(); });
     }
 
     if(els.btnPauseResume) els.btnPauseResume.addEventListener("click", togglePauseResume);
@@ -8720,11 +9326,11 @@ els.showTitle.addEventListener("input", () => {
     els.btnPlus5.addEventListener("click", () => addMinutes(5));
     els.btnMinus30.addEventListener("click", () => addSeconds(-30));
     els.btnPlus30.addEventListener("click", () => addSeconds(30));
-    els.btnResetTime.addEventListener("click", resetTimer);
+    els.btnResetTime.addEventListener("click", guardedResetTimer);
 
 
     // Timer-up modal bindings (operator reminder when time hits 0:00)
-    if(els.btnTimerUpEnd) els.btnTimerUpEnd.addEventListener("click", () => { closeTimerUpModal(); guardedEnd(); });
+    if(els.btnTimerUpEnd) els.btnTimerUpEnd.addEventListener("click", (e) => { if(guardedEnd(e))closeTimerUpModal(); });
     if(els.btnTimerUpPause) els.btnTimerUpPause.addEventListener("click", () => pause());
     if(els.btnTimerUpResume) els.btnTimerUpResume.addEventListener("click", () => resume());
     if(els.btnTimerUpSnooze) els.btnTimerUpSnooze.addEventListener("click", () => {
@@ -8742,7 +9348,7 @@ els.showTitle.addEventListener("input", () => {
     if(els.btnTimerUpPlus30) els.btnTimerUpPlus30.addEventListener("click", () => addSeconds(30));
     if(els.btnTimerUpPlus1) els.btnTimerUpPlus1.addEventListener("click", () => addMinutes(1));
     if(els.btnTimerUpPlus5) els.btnTimerUpPlus5.addEventListener("click", () => addMinutes(5));
-    if(els.btnTimerUpReset) els.btnTimerUpReset.addEventListener("click", () => resetTimer());
+    if(els.btnTimerUpReset) els.btnTimerUpReset.addEventListener("click", guardedResetTimer);
 
     // Crowd prompt preview updates while typing
     const cpInputs = [els.crowdPresetName, els.crowdTitle, els.crowdAutoHide, els.crowdLines, els.crowdFooter].filter(Boolean);
@@ -8777,6 +9383,13 @@ els.showTitle.addEventListener("input", () => {
         closeSpecialInsertMenu();
       }
       if(!editingId || !editDraft) return;
+      // The nested House Band modal can already be hidden by its button's
+      // handler when this click bubbles. Test ancestry, not visibility.
+      if(target?.closest?.('#hbBuildModal,#operatorRoutineNotices,#workspaceSplitter,#btnWorkspaceCollapse,#btnWorkspaceDetails,.settingsPanel[data-panel="workspace"]'))return;
+      // These controls own their transaction (including cancellation). A
+      // second, implicit inline save must not race an async history restore
+      // or replace the state that the user chose to leave unchanged.
+      if(target?.closest?.('#btnUndo,#btnRedo,#btnQueueUndoNotice,#btnReset,#btnDeleteAllBlankSlots,#importFile,label[for="importFile"],#btnImLive,#btnAdLive'))return;
       const currentEditId = editingId;
       const editingRow = document.querySelector(`.queueItem.isEditing[data-id="${currentEditId}"]`);
       if(editingRow && target && editingRow.contains(target)) return;
@@ -8912,7 +9525,7 @@ els.showTitle.addEventListener("input", () => {
     render();
   });
 
-  function runOperatorCommand(cmd, payload = {}){
+  function runOperatorCommand(cmd, payload = {}, message = {}){
     if(!OMJN.hasOperatorOwnership()) return;
     if(cmd === "AD_ENDED"){
       const slotId = payload?.slotId || null;
@@ -8927,15 +9540,7 @@ els.showTitle.addEventListener("input", () => {
       return;
     }
 
-    if(cmd === "OPERATOR_START"){
-      start();
-      return;
-    }
-    if(cmd === "OPERATOR_END_TO_SPLASH"){
-      if(state.phase === "SPLASH" && !state.currentSlotId) return;
-      endToSplash();
-      return;
-    }
+    if(MANUAL_TRANSPORT.has(cmd))return handleRemoteManualTransport(message);
     if(cmd === "OPERATOR_PAUSE"){
       if(!state.timer.running) return;
       pause();
@@ -8957,11 +9562,7 @@ els.showTitle.addEventListener("input", () => {
       if(cur && !isUntimedTimerSlot(cur) && Number.isFinite(deltaSec) && deltaSec !== 0) addSeconds(deltaSec);
       return;
     }
-    if(cmd === "OPERATOR_RESET_TIMER"){
-      const cur = state.queue.find(x=>x.id===state.currentSlotId);
-      if(!cur || isUntimedTimerSlot(cur)) return;
-      resetTimer();
-    }
+
   }
 
   // Commands from other tabs (Viewer/Soundboard -> Operator).
@@ -8969,7 +9570,7 @@ els.showTitle.addEventListener("input", () => {
     OMJN.subscribeCommand((msg) => {
       if(!msg || msg.type !== "CMD") return;
       const cmd = String(msg.cmd || "");
-      return runOperatorCommand(cmd, msg.payload || {});
+      return runOperatorCommand(cmd, msg.payload || {}, msg);
     });
   }
 
@@ -8989,7 +9590,7 @@ els.showTitle.addEventListener("input", () => {
       closeSettingsModal();
       closeCrowdEditor(true);
       closeTimerUpModal();
-      operationNotice = null;
+      clearRoutineNotices();
       hideQueueUndoNotice();
       selectedId = null;
       state = OMJN.loadState({freshOwner:true});
@@ -9007,7 +9608,7 @@ els.showTitle.addEventListener("input", () => {
     renderOwnership();
   }
   ownershipButton.addEventListener("click", () => { void acquireControl({waitForRelease:true}); });
-  window.addEventListener("pagehide", () => { clearCrowdAutoHide(); renderOwnership(); });
+  window.addEventListener("pagehide", () => { remoteConfirmations.clear(); clearCrowdAutoHide(); renderOwnership(); });
   window.addEventListener("pageshow", event => { if(event.persisted) void acquireControl(); });
   loadHistory();
   bind();

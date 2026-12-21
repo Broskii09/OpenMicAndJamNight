@@ -5,7 +5,7 @@
 const OMJN = (() => {
   const LEGACY_STORAGE_KEY = "omjn.showState.v1";
   // Release tooling stamps the exact source commit into packaged shared.js.
-  const LOADED_RELEASE_SOURCE = "6a6d60830f68df242c5fcadb0acb178aabeb9058";
+  const LOADED_RELEASE_SOURCE = "f6c9c97eae0baa134c70cf063917379179506654";
 
 // Dedicated hosted TEST namespace; never migrate original-site records.
 const APP_SCOPE = "openmicandjamnight-test";
@@ -323,7 +323,9 @@ const ASSET_DB = { name: `omjn_${APP_SCOPE}_assets_v1`, store: "assets" };
         dismissSiteUpdatePrompt(prompt.dataset.dismissVersion || "");
       }
     });
-    (document.body || document.documentElement).appendChild(prompt);
+    // Operator uses a reserved, non-operational refresh dock. Viewer and
+    // Soundboard retain their existing refresh placement.
+    (document.getElementById("operatorRefreshDock") || document.body || document.documentElement).appendChild(prompt);
     siteUpdatePrompt = prompt;
     return prompt;
   }
@@ -1742,7 +1744,7 @@ function houseBandActiveMembersByCategory(state){
     return state.queue.find(s=>s.id===state.currentSlotId) || null;
   }
 
-  function computeTimer(state){
+  function computeTimer(state, sampledAt=now()){
     const current = computeCurrent(state);
     if(!current) return { elapsedMs:0, durationMs:0, remainingMs:0, overtimeMs:0, running:false };
 
@@ -1751,13 +1753,104 @@ function houseBandActiveMembersByCategory(state){
     let elapsedMs = state.timer.elapsedMs || 0;
 
     if(state.timer.running && state.timer.startedAt){
-      elapsedMs += Math.max(0, now() - state.timer.startedAt);
+      elapsedMs += Math.max(0, sampledAt - state.timer.startedAt);
     }
     if(elapsedMs < 0) elapsedMs = 0;
 
     const remainingMs = untimed ? 0 : Math.max(durationMs - elapsedMs, 0);
     const overtimeMs  = untimed ? 0 : Math.max(elapsedMs - durationMs, 0);
     return { elapsedMs, durationMs, remainingMs, overtimeMs, running: !!state.timer.running, untimed };
+  }
+
+  // Warning phase is a read-only projection of the existing canonical timer.
+  // No per-window animation epoch, persisted phase, or timer mutation.
+  function getWarningPhase(state, sampledAt=now()){
+    if(!state || !["LIVE","PAUSED"].includes(state.phase) || !state.currentSlotId || !Array.isArray(state.queue) || !state.timer)return null;
+    const current=computeCurrent(state);
+    if(!current || isAdSlotType(current.slotTypeId))return null;
+    const timer=computeTimer(state,sampledAt);
+    if(timer.untimed || !Number.isFinite(timer.durationMs) || timer.durationMs<=0 || !Number.isFinite(timer.elapsedMs))return null;
+    const threshold=(value,fallback)=>{const n=Number(value??fallback)*1000;return Number.isFinite(n)?Math.max(0,n):fallback*1000;};
+    const period=(value,fallback)=>{const n=Number(value)*1000;return Number.isFinite(n)&&n>0?n:fallback;};
+    const warn=threshold(state.viewerPrefs?.warnAtSec,120),final=threshold(state.viewerPrefs?.finalAtSec,30);
+    const cues=state.settings?.viewerCues||{};
+    let kind,entry,cycleMs;
+    if(timer.remainingMs<=0){kind="overtime";entry=timer.durationMs;cycleMs=840;}
+    else if(timer.remainingMs<=final){kind="final";entry=Math.max(0,timer.durationMs-final);cycleMs=period(cues.finalDurSec,1400);}
+    else if(timer.remainingMs<=warn){kind="warn";entry=Math.max(0,timer.durationMs-warn);cycleMs=period(cues.warnDurSec,3200);}
+    else return null;
+    const ageMs=Math.max(0,timer.elapsedMs-entry);
+    return {kind,slotId:current.id,cycleMs,ageMs,phaseMs:ageMs%cycleMs,running:timer.running};
+  }
+
+  const warningPainters=new WeakMap();
+  function clearWarningOutline(node){
+    if(!node)return;
+    const painter=warningPainters.get(node);
+    if(painter){
+      if(painter.frame)cancelAnimationFrame(painter.frame);
+      document.removeEventListener("visibilitychange",painter.paint);
+      window.removeEventListener("pageshow",painter.paint);
+      window.removeEventListener("focus",painter.paint);
+      painter.motion.removeEventListener?.("change",painter.paint);
+    }
+    warningPainters.delete(node);
+    node.removeAttribute("data-omjn-warning");
+    node.removeAttribute("data-omjn-warning-renderer");
+    node.style.removeProperty("--omjn-warning-cycle");
+    node.style.removeProperty("--omjn-warning-delay");
+  }
+  function updateWarningOutline(node,state){
+    if(!node)return;
+    let painter=warningPainters.get(node);
+    if(!painter){
+      if(!getWarningPhase(state)){clearWarningOutline(node);return;}
+      painter={state,frame:0,motion:window.matchMedia("(prefers-reduced-motion: reduce)"),paint:null};
+      painter.paint=()=>{
+        if(warningPainters.get(node)!==painter)return;
+        if(!node.isConnected){clearWarningOutline(node);return;}
+        let projection=getWarningPhase(painter.state);
+        if(!projection){clearWarningOutline(node);return;}
+        if(node.dataset.omjnWarning!==projection.kind)node.dataset.omjnWarning=projection.kind;
+        const cycle=projection.cycleMs+"ms";
+        if(node.style.getPropertyValue("--omjn-warning-cycle")!==cycle)node.style.setProperty("--omjn-warning-cycle",cycle);
+        function setDelay(value){if(node.style.getPropertyValue("--omjn-warning-delay")!==value)node.style.setProperty("--omjn-warning-delay",value);}
+        let renderer="reduced-motion";
+        if(!painter.motion.matches){
+          // Seek the existing paused CSS animations directly. A changing negative
+          // CSS delay may be resolved a frame (or more) late, especially in WebKit.
+          // Include the Viewer's existing nested timer pulse, not other effects.
+          let sought=false;
+          try{
+            setDelay("0ms");
+            const outlines=[...node.getAnimations()].filter(a=>["omjnWorkspaceOutline","omjnOutlinePulse"].includes(a.animationName));
+            const timer=node.id==="vMainCard"?node.querySelector(".vTimer"):null;
+            if(timer)outlines.push(...timer.getAnimations().filter(a=>a.animationName==="omjnOutlinePulse"));
+            if(outlines.length){
+              // Sample after style resolution, so seeking does not use an older
+              // phase simply because the engine needed to resolve new animations.
+              const fresh=getWarningPhase(painter.state);
+              if(fresh?.kind===projection.kind&&fresh.cycleMs===projection.cycleMs)projection=fresh;
+              for(const animation of outlines)animation.currentTime=projection.phaseMs;
+              sought=true;
+            }
+          }catch(_){/* Retain the previous canonical CSS-delay fallback. */}
+          renderer=sought?"seek":"css-delay";
+          if(!sought)setDelay((-projection.phaseMs)+"ms");
+        }else setDelay("0ms");
+        if(node.dataset.omjnWarningRenderer!==renderer)node.dataset.omjnWarningRenderer=renderer;
+        const animate=projection.running&&!document.hidden&&!painter.motion.matches;
+        if(!animate&&painter.frame){cancelAnimationFrame(painter.frame);painter.frame=0;}
+        if(animate&&!painter.frame)painter.frame=requestAnimationFrame(()=>{painter.frame=0;painter.paint();});
+      };
+      warningPainters.set(node,painter);
+      document.addEventListener("visibilitychange",painter.paint);
+      window.addEventListener("pageshow",painter.paint);
+      window.addEventListener("focus",painter.paint);
+      painter.motion.addEventListener?.("change",painter.paint);
+    }
+    painter.state=state;
+    painter.paint();
   }
 
   // ---- IndexedDB helpers for assets (compressed images) ----
@@ -2256,9 +2349,13 @@ async function loadBitmapFromFile(f){
     return count;
   }
   function receiveAck(ack){
-    if(ack?.type !== "ACK" || ack.protocol !== 1 || !["applied","rejected","unknown"].includes(ack.status)) return;
+    if(ack?.type !== "ACK" || ack.protocol !== 1 || !["applied","rejected","unknown","confirmation-required"].includes(ack.status)) return;
     const pending = pendingCommands.get(ack.id);
     if(!pending || ack.cmd !== pending.cmd || ack.owner !== pending.owner) return;
+    if(ack.status==="confirmation-required" &&
+       (typeof ack.challenge!=="string"||!ack.challenge||ack.challenge.length>200||
+        typeof ack.summary!=="string"||!ack.summary||ack.summary.length>2000||
+        !Number.isFinite(ack.expiresAt)))return;
     pending.finish(ack);
   }
   function deliverCommandMessage(d){
@@ -2296,19 +2393,23 @@ async function loadBitmapFromFile(f){
       if(modern) sendViaTransports(ACK_KEY,{type:"ACK",protocol:1,id,cmd:d.cmd,owner:ownerToken,status:"rejected",reason:"command capacity reached",revision:committedRevision,lineage:committedLineage});
       return;
     }
-    let status="rejected",reason="no applicable change";
+    let status="rejected",reason="no applicable change",confirmation=null;
     const before=committedRevision;
     const attemptsBefore=saveAttemptCount;
     try{
-      _onCommand(d);
+      const outcome=_onCommand(d);
       if(committedRevision>before){status="applied";reason="committed";}
       else if(saveAttemptCount!==attemptsBefore && persistence.save==="failed"){reason="state save failed";}
+      else if(outcome?.status==="confirmation-required"){
+        status="confirmation-required";reason="explicit approval required";
+        confirmation={challenge:outcome.challenge,summary:outcome.summary,expiresAt:outcome.expiresAt};
+      }else if(outcome?.status==="rejected"&&typeof outcome.reason==="string")reason=outcome.reason;
     }catch(error){
       if(committedRevision>before){status="applied";reason="committed; UI follow-up failed";}
       else {status="unknown";reason="command handler error";}
       console.error("Operator command failed:",error);
     }
-    const ack={type:"ACK",protocol:1,id,cmd:d.cmd,owner:ownerToken,status,reason,revision:committedRevision,lineage:committedLineage,receivedAt:now()};
+    const ack={type:"ACK",protocol:1,id,cmd:d.cmd,owner:ownerToken,status,reason,revision:committedRevision,lineage:committedLineage,receivedAt:now(),...(confirmation||{})};
     if(id) commandResults.set(id,ack);
     if(modern) sendViaTransports(ACK_KEY,ack);
   }
@@ -2347,7 +2448,7 @@ async function loadBitmapFromFile(f){
     return true;
   }
 
-  function sendCommand(cmd, payload){
+  function sendCommand(cmd, payload, approval=null){
     const msg={type:"CMD",cmd:String(cmd||""),payload:payload===undefined?null:payload,id:uid("cmd"),at:now()};
     if(!isOperatorCommand(msg.cmd)){
       sendViaTransports(COMMAND_KEY,msg);
@@ -2356,6 +2457,13 @@ async function loadBitmapFromFile(f){
     msg.protocol=1;
     try{msg.owner=localStorage.getItem(OWNER_TOKEN_KEY);}catch(_){msg.owner=null;}
     if(!msg.owner) return Promise.resolve({status:"unknown",id:msg.id,reason:"no active Operator address"});
+    if(approval!==null){
+      if(typeof approval?.challenge!=="string"||!approval.challenge||approval.challenge.length>200||
+         typeof approval.owner!=="string"||approval.owner!==msg.owner){
+        return Promise.resolve({status:"rejected",id:msg.id,reason:"Operator or confirmation changed; request again"});
+      }
+      msg.confirmation=approval.challenge;
+    }
     if(pendingCommands.size>=64) return Promise.resolve({status:"rejected",id:msg.id,reason:"too many pending commands"});
     return new Promise(resolve=>{
       let timer;
@@ -2602,7 +2710,7 @@ async function loadBitmapFromFile(f){
 
     
 
-    computeNextTwo, computeNextThree, computeCurrent, computeTimer,
+    computeNextTwo, computeNextThree, computeCurrent, computeTimer, getWarningPhase, updateWarningOutline, clearWarningOutline,
     openAssetDB, putAsset, getAsset, listAssetKeys, deleteAsset, compressImageFile, mediaReferences,
     showArchiveCodec, freezeArchiveShow, prepareSafeArchiveRestore, stageArchiveAssets, restoreShowArchive, getStorageCapacity,
     formatMMSS, sanitizeText, applyThemeToDocument,

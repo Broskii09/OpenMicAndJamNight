@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "environment": "test",
-  "sourceCommit": "6a6d60830f68df242c5fcadb0acb178aabeb9058",
-  "updatedAt": "2026-12-18T18:52:52-06:00",
-  "version": "6a6d60830f68df242c5fcadb0acb178aabeb9058-6fd8581d85ebc7ab-test",
-  "runtimeSha256": "6fd8581d85ebc7ab9901d9a864689fd1703fd0ff0ead5fb8e239b527102c1e48",
+  "sourceCommit": "f6c9c97eae0baa134c70cf063917379179506654",
+  "updatedAt": "2026-12-20T20:10:19-06:00",
+  "version": "f6c9c97eae0baa134c70cf063917379179506654-a710a2eb059763f9-test",
+  "runtimeSha256": "a710a2eb059763f9ca992be23dbebcc5698847809fabe47f8b79100fbfa191c5",
   "files": [
     {
       "path": "ads_manifest.json",
@@ -13,8 +13,8 @@
     },
     {
       "path": "app.css",
-      "bytes": 148317,
-      "sha256": "3a499f391d4cf26b8a55fdbedbba97923d13c86a977ac0993562789192a53861"
+      "bytes": 175722,
+      "sha256": "4bd01f6354e9304661b9138830806fb7c09da402b2e1cd1644caf23c46ca1e95"
     },
     {
       "path": "assets/InSeitz Media Logo.png",
@@ -83,23 +83,23 @@
     },
     {
       "path": "operator.html",
-      "bytes": 77680,
-      "sha256": "11e3f97ce309aaec16bfa243bd4a31d21dd54f9521978f3558f5dab4cf4e5ace"
+      "bytes": 83271,
+      "sha256": "3b248171854fb655554cd8309401920b57bbe731a382c8bd040832ce7793e385"
     },
     {
       "path": "operator.js",
-      "bytes": 364259,
-      "sha256": "7296a952c6e10c33e0a7cd081b9b434054b81c950e0e4aba9309b6d6a8023cdd"
+      "bytes": 405900,
+      "sha256": "949f9b0cc4ef0ee467eb1d1037578c53be84e2d0f19314b253ba7ffa83dab805"
     },
     {
       "path": "shared.js",
-      "bytes": 115913,
-      "sha256": "b7e0af025612c1d143c31f73cb42cdeb4e7e45967a6e81f0e53e20eed7a0d22e"
+      "bytes": 122679,
+      "sha256": "5d790aab4bdcefff60afd3eb0b7baa2145b8a3a90bb3bfc1aae6110912ac71fd"
     },
     {
       "path": "site-version.json",
       "bytes": 151,
-      "sha256": "77a316844103fe7d8a23b35d8216cead6a39dd1ef97b299cbf8d09cf80bd41fb"
+      "sha256": "992e1bbda251ddee776dcbf3394e9f80411648caa774a46b6a4df1b6fdc5bc36"
     },
     {
       "path": "soundboard.html",
@@ -108,8 +108,8 @@
     },
     {
       "path": "soundboard.js",
-      "bytes": 108789,
-      "sha256": "c620ff863df26223a9270058373d2f0ca0983cd705896fcd53678b48c8a6b6b2"
+      "bytes": 111417,
+      "sha256": "9ddedc222777035e0c13bf1c356c52004d832975331ac2d0896ceae0d4a6617b"
     },
     {
       "path": "viewer.html",
@@ -118,8 +118,8 @@
     },
     {
       "path": "viewer.js",
-      "bytes": 80142,
-      "sha256": "29ddca7e4f78ff59c490af529625d6e4640a3b2cce373e60ddd799b8d290998e"
+      "bytes": 80144,
+      "sha256": "5436115a9b7b2395959ce1c8f0452152a72b8577dd39531427f5a75078b381d1"
     }
   ]
 }

@@ -1050,6 +1050,7 @@
   // ---- Card cues ----
   function clearCardCues() {
     if (!el.vMainCard) return;
+    OMJN.clearWarningOutline(el.vMainCard);
     el.vMainCard.classList.remove(
       "pulseWarn",
       "pulseFinal",
@@ -1109,10 +1110,8 @@
 
     const cue = remainingMs <= 0 ? "overtime" : remainingMs <= finalAtMs ? "final" : remainingMs <= warnAtMs ? "warn" : "normal";
 
-    el.vMainCard.classList.remove("cue-warn", "cue-final", "cue-overtime");
-    if (cue === "warn") el.vMainCard.classList.add("cue-warn");
-    if (cue === "final") el.vMainCard.classList.add("cue-final");
-    if (cue === "overtime") el.vMainCard.classList.add("cue-overtime");
+    for(const kind of ["warn","final","overtime"])el.vMainCard.classList.toggle("cue-"+kind,cue===kind);
+    OMJN.updateWarningOutline(el.vMainCard,state);
 
     el.vMainCard.classList.remove("pulseWarnOnce", "pulseFinalOnce");
     if (lastCue && lastCue !== cue) {
@@ -1853,10 +1852,10 @@
   // ---- LIVE timer tick (cheap) ----
   function updateTimerAndCues() {
     const isLiveish = (state.phase === "LIVE" || state.phase === "PAUSED") && !!state.currentSlotId;
-    if (!isLiveish) return;
+    if (!isLiveish){OMJN.clearWarningOutline(el.vMainCard);return;}
 
     const cur = OMJN.computeCurrent(state);
-    if (!cur) return;
+    if (!cur){OMJN.clearWarningOutline(el.vMainCard);return;}
 
     const t = OMJN.computeTimer(state);
     const remainingMs = t.remainingMs;

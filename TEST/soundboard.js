@@ -2270,20 +2270,8 @@ els.refresh.addEventListener("click", refreshFromDrive);
     return q.find(x => x && x.status === "QUEUED" && !x.isPlaceholder) || null;
   }
 
-  function confirmSoundboardStart(){
-    if(!state?.operatorPrefs?.startGuard) return true;
-    const pick = queuedStartPick();
-    return confirm(`Start now: "${soundboardSlotLabel(pick)}"?`);
-  }
-
-  function confirmSoundboardEnd(){
-    if(!state?.operatorPrefs?.endGuard || state.phase === "SPLASH") return true;
-    const q = Array.isArray(state?.queue) ? state.queue : [];
-    const current = q.find(x => x && x.id === state.currentSlotId) || null;
-    return confirm(`End performance and return to Splash? (Current: "${soundboardSlotLabel(current)}")`);
-  }
-
   let latestOperatorRequest = 0;
+  let pendingOperatorConfirmation=null,operatorConfirmationTimer=null;
   function showOperatorCommandStatus(message, isErr=false){
     let el = document.getElementById("sbOperatorCommandStatus");
     if(!el){
@@ -2300,40 +2288,72 @@ els.refresh.addEventListener("click", refreshFromDrive);
     el.textContent = message;
     el.style.color = isErr ? "var(--danger,#ff6b6b)" : "";
   }
-  function sendOperatorCommand(cmd, payload = null){
-    const request = ++latestOperatorRequest;
-    if(typeof OMJN === "undefined" || typeof OMJN.sendCommand !== "function"){
-      showOperatorCommandStatus("Operator command channel unavailable.", true);
-      return;
+  function clearOperatorConfirmation(){
+    if(operatorConfirmationTimer!==null)clearTimeout(operatorConfirmationTimer);
+    operatorConfirmationTimer=null;pendingOperatorConfirmation=null;
+    document.getElementById("sbOperatorConfirmation")?.remove();
+  }
+  function presentOperatorConfirmation(result,cmd,payload,request){
+    clearOperatorConfirmation();
+    if(request!==latestOperatorRequest||Date.now()>=result.expiresAt){
+      showOperatorCommandStatus("Confirmation expired — request again.",true);return;
+    }
+    const rail=document.createElement("div");
+    rail.id="sbOperatorConfirmation";rail.className="row wrap";
+    rail.style.cssText="gap:6px;align-items:center;padding:8px;flex-wrap:wrap;border:1px solid var(--gold);border-radius:8px;";
+    rail.setAttribute("role","group");rail.setAttribute("aria-label","Operator command confirmation");
+    const summary=document.createElement("span");summary.textContent=result.summary;summary.style.flex="1 1 220px";
+    const accept=document.createElement("button");accept.type="button";accept.className="btn small good";accept.id="sbOperatorConfirm";accept.textContent="Confirm";
+    const cancel=document.createElement("button");cancel.type="button";cancel.className="btn small";cancel.id="sbOperatorCancel";cancel.textContent="Cancel";
+    rail.append(summary,accept,cancel);
+    for(const button of [accept,cancel])button.addEventListener("keydown",e=>{
+      if(e.key===" "||e.key==="Enter")e.stopPropagation();
+    });
+    // Flow placement: never show a modal over audio controls or Stop All.
+    const anchor=document.querySelector(".sbTransportRow")||document.getElementById("sbShowStatus");
+    anchor.insertAdjacentElement("afterend",rail);
+    pendingOperatorConfirmation={result,cmd,payload,request};
+    showOperatorCommandStatus("Operator confirmation required — approve the exact action or cancel.");
+    accept.addEventListener("click",()=>{
+      if(pendingOperatorConfirmation?.request!==request||request!==latestOperatorRequest)return;
+      if(Date.now()>=result.expiresAt){clearOperatorConfirmation();showOperatorCommandStatus("Confirmation expired — request again.",true);return;}
+      clearOperatorConfirmation();
+      sendOperatorCommand(cmd,payload,{owner:result.owner,challenge:result.challenge});
+    });
+    cancel.addEventListener("click",()=>{
+      if(pendingOperatorConfirmation?.request!==request)return;
+      clearOperatorConfirmation();++latestOperatorRequest;
+      showOperatorCommandStatus("Operator command canceled; no change requested.");
+    });
+    operatorConfirmationTimer=setTimeout(()=>{
+      if(pendingOperatorConfirmation?.request!==request)return;
+      clearOperatorConfirmation();showOperatorCommandStatus("Confirmation expired — request again.",true);
+    },Math.max(0,result.expiresAt-Date.now()));
+  }
+  function sendOperatorCommand(cmd,payload=null,approval=null){
+    clearOperatorConfirmation();
+    const request=++latestOperatorRequest;
+    if(typeof OMJN==="undefined"||typeof OMJN.sendCommand!=="function"){
+      showOperatorCommandStatus("Operator command channel unavailable.",true);return;
     }
     showOperatorCommandStatus("Operator command pending…");
-    Promise.resolve(OMJN.sendCommand(cmd, payload)).then(result=>{
-      if(request !== latestOperatorRequest) return;
-      if(result?.status === "applied"){
-        showOperatorCommandStatus("Operator command confirmed (revision " + result.revision + ").");
-      }else if(result?.status === "rejected"){
-        showOperatorCommandStatus("Operator command rejected: " + (result.reason || "no change") + ".",true);
-      }else{
-        showOperatorCommandStatus("Operator command unconfirmed — check the show before retrying.",true);
-      }
+    Promise.resolve(OMJN.sendCommand(cmd,payload,approval)).then(result=>{
+      if(request!==latestOperatorRequest)return;
+      if(result?.status==="confirmation-required"){
+        if(approval){showOperatorCommandStatus("Confirmation no longer valid — request again.",true);return;}
+        presentOperatorConfirmation(result,cmd,payload,request);
+      }else if(result?.status==="applied"){
+        showOperatorCommandStatus("Operator command confirmed (revision "+result.revision+").");
+      }else if(result?.status==="rejected"){
+        showOperatorCommandStatus("Operator command rejected: "+(result.reason||"no change")+".",true);
+      }else showOperatorCommandStatus("Operator command unconfirmed — check the show before retrying.",true);
     }).catch(()=>{
-      if(request === latestOperatorRequest) showOperatorCommandStatus("Operator command unconfirmed — check the show before retrying.",true);
+      if(request===latestOperatorRequest)showOperatorCommandStatus("Operator command unconfirmed — check the show before retrying.",true);
     });
   }
-
-  function start(){
-    if(!confirmSoundboardStart()) return;
-    sendOperatorCommand("OPERATOR_START");
-  }
-
-  function togglePauseResume(){
-    sendOperatorCommand("OPERATOR_TOGGLE_PAUSE");
-  }
-
-  function endToSplash(){
-    if(!confirmSoundboardEnd()) return;
-    sendOperatorCommand("OPERATOR_END_TO_SPLASH");
-  }
+  function start(){sendOperatorCommand("OPERATOR_START");}
+  function togglePauseResume(){sendOperatorCommand("OPERATOR_TOGGLE_PAUSE");}
+  function endToSplash(){sendOperatorCommand("OPERATOR_END_TO_SPLASH");}
 
   function addSeconds(delta){
     sendOperatorCommand("OPERATOR_ADD_SECONDS", { deltaSec: delta });
@@ -2694,7 +2714,7 @@ initEmbeds();
         pauseWrap.classList.toggle("isPaused", paused);
         pauseWrap.classList.toggle("isDisabled", !timedLive);
       }
-      if(els.pauseResumeLabel) els.pauseResumeLabel.textContent = paused ? "Resume" : "Pause";
+      if(els.pauseResumeLabel && els.pauseResumeLabel.textContent !== (paused?"Resume":"Pause"))els.pauseResumeLabel.textContent=paused?"Resume":"Pause";
       els.pauseResume.classList.toggle("isPaused", paused);
       els.pauseResume.classList.toggle("isDisabled", !timedLive);
       els.pauseResume.disabled = !timedLive;
@@ -2719,7 +2739,9 @@ initEmbeds();
     // Timer
     if(els.timer && typeof OMJN !== "undefined" && OMJN && typeof OMJN.computeTimer === "function" && typeof OMJN.formatMMSS === "function"){
       const t = timer || OMJN.computeTimer(state) || {};
-      els.timer.textContent = OMJN.formatMMSS(t.remainingMs || 0);
+      const text=OMJN.formatMMSS(t.remainingMs || 0);
+      if(els.timer.textContent!==text)els.timer.textContent=text;
+      OMJN.updateWarningOutline(els.timer,state);
     }
   }
 
