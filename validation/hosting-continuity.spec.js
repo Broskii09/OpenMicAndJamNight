@@ -41,7 +41,7 @@ async function verifyPrefs(sb){
   const wrap=sb.locator(".sbPadWrap").filter({has:sb.locator(padSelector)});
   await expect(wrap.locator(".sbPinSelect")).toHaveValue("1");await expect(wrap.locator(".sbHotkey")).toHaveText("1");await expect(wrap.locator(".sbFavMini")).toHaveClass(/ on/);
 }
-test("same hosted URL Phase 3F to 4B.1 to 3F preserves show, history, settings, pins, media and verified offline audio",async({context})=>{
+test("same hosted URL Phase 4B.1 to A1 to 4B.1 preserves show, history, settings, pins, media and verified offline audio",async({context})=>{
   test.setTimeout(120000);
   const control={offline:false,downloads:0};await installRoutes(context,control);await nativeAudioProbe(context);
   const errors=[];context.on("page",p=>p.on("pageerror",e=>errors.push(e.message)));
@@ -72,8 +72,9 @@ test("same hosted URL Phase 3F to 4B.1 to 3F preserves show, history, settings, 
     pair=await openPair(context,candidate);
     expect(await snapshot(pair.op,pair.sb)).toEqual(initial);await verifyPrefs(pair.sb);await expect(pair.op.locator("#btnUndo")).toBeEnabled();
     await playAndStop(pair.sb);expect(control.downloads).toBe(downloads);
+    pair.op.once("dialog",d=>d.accept());
     await pair.op.locator("#btnUndo").click();await expect.poll(()=>pair.op.evaluate(()=>OMJN.loadState().queue.some(q=>q.displayName==="3F history performer"))).toBe(false);
-    await expect(pair.op.locator("#btnRedo")).toBeEnabled();await pair.op.locator("#btnRedo").click();
+    await expect(pair.op.locator("#btnRedo")).toBeEnabled();pair.op.once("dialog",d=>d.accept());await pair.op.locator("#btnRedo").click();
     await expect.poll(()=>pair.op.evaluate(()=>OMJN.loadState().queue.some(q=>q.displayName==="3F history performer"))).toBe(true);
     await openOperatorAdvancedSettings(pair.op);const beforeTheme=await canonical(pair.op);
     await pair.op.locator("#workspaceTheme").selectOption("light");
@@ -88,6 +89,6 @@ test("same hosted URL Phase 3F to 4B.1 to 3F preserves show, history, settings, 
     expect(await pair.op.evaluate(()=>JSON.parse(localStorage.getItem(OMJN.scopedKey("workspace.appearance.v1"))))).toEqual({version:1,theme:"light"});
     await playAndStop(pair.sb);expect(control.downloads).toBe(downloads);
     await closePair(pair);expect(errors).toEqual([]);
-    console.log("PASS exact same-origin/path synthetic 3F upgrade and rollback, committed history, prefs, pins, media and native offline playback; no remote rollback");
+    console.log("PASS exact same-origin/path synthetic 4B.1 upgrade and rollback, committed history, prefs, pins, media and native offline playback; no remote rollback");
   }finally{for(const p of context.pages())await p.close();switchFixture("candidate");}
 });

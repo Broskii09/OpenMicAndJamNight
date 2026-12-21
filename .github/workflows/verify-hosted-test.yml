@@ -1,7 +1,7 @@
 name: Verify staged hosted TEST
 on:
   push:
-    branches: [preview-validation]
+    branches: [preview-validation-a1-f6c9c97]
   workflow_dispatch:
 permissions:
   contents: read
@@ -16,19 +16,19 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Broskii09/OpenMicAndJamNight
-          ref: c3c56e9a2efa67973799e2392daed25fa155e051
+          ref: ec6fa81d8fba27d92d04fffb0b2f44e9cef3ef38
           path: staged
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
           repository: Broskii09/OpenMicAndJamNight
-          ref: 5e3e74ae497075eb6e2b15c8692530c275910ce7
+          ref: c3c56e9a2efa67973799e2392daed25fa155e051
           path: rollback
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
           repository: Broskii09/OMJN
-          ref: 6a6d60830f68df242c5fcadb0acb178aabeb9058
+          ref: f6c9c97eae0baa134c70cf063917379179506654
           path: baseline
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -36,8 +36,8 @@ jobs:
           node-version: '22'
       - name: Verify exact artifact-anchored source, hosted manifest and rollback
         run: |
-          node baseline/OMJN/TEST/scripts/release.cjs build --repo "$PWD/baseline" --ref 6a6d60830f68df242c5fcadb0acb178aabeb9058 --out "$RUNNER_TEMP/omjn-source"
-          python3 validation/verify-phase4b1.py
+          node baseline/OMJN/TEST/scripts/release.cjs build --repo "$PWD/baseline" --ref f6c9c97eae0baa134c70cf063917379179506654 --out "$RUNNER_TEMP/omjn-source"
+          python3 validation/verify-a1.py
           for f in staged/TEST/*.js rollback/TEST/*.js validation/*.js; do node --check "$f"; done
       - name: Install certified baseline Playwright dependencies
         working-directory: baseline/OMJN/TEST
@@ -70,7 +70,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: omjn-phase4b1-staged-hosting-evidence
+          name: omjn-a1-staged-hosting-evidence
           path: |
             baseline/OMJN/TEST/hosting-results.json
             baseline/OMJN/TEST/hosting-test-results/

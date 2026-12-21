@@ -99,6 +99,7 @@ test("portable archive restores real image into a fresh hosted browser profile",
       s.queue=[{id:"host-slot",displayName:"Hosted archive performer",slotTypeId:"musician",status:"QUEUED",media:{imageAssetId:"host-image",mediaLayout:"IMAGE_ONLY"}}];
       return s;
     });
+    op.once("dialog",d=>d.accept());
     await op.locator("#importFile").setInputFiles({name:"fixture.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(fixture))});
     await expect.poll(()=>op.evaluate(()=>OMJN.loadState().showTitle)).toBe(fixture.showTitle);
     await op.locator("#btnSettings").click();await op.locator('.settingsTabBtn[data-tab="advanced"]').click();

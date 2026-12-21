@@ -2,7 +2,7 @@ const {expect}=require("@playwright/test");
 const fs=require("node:fs"),path=require("node:path");
 const origin="http://127.0.0.1:3010",legacy=origin+"/OMJN/TEST/",hosted=origin+"/OpenMicAndJamNight/TEST/";
 const scope="openmicandjamnight-test",prefix="omjn."+scope+".";
-const candidate="6a6d60830f68df242c5fcadb0acb178aabeb9058",rollback="208c6fbc73fe2d5e4ae54469a55a9608f3f82fa5";
+const candidate="f6c9c97eae0baa134c70cf063917379179506654",rollback="6a6d60830f68df242c5fcadb0acb178aabeb9058";
 const audioDb="omjn_"+scope+"_soundboard";
 const padSelector='.sbPad[data-sound-id="local_0_0"]';
 function wave(){
