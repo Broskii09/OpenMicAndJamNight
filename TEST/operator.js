@@ -1647,6 +1647,20 @@ setBgColor: document.getElementById("setBgColor"),
       const slot = s.queue.find(x => x.id === slotId);
       if(!slot) return;
       const wasPlaceholder = isPaperPlaceholder(slot);
+      // Add Performer → All Star Jam is a non-paper insertion at the selected
+      // blank's visual position. Preserve the blank number and the edited
+      // item's ID (media/draft/history), in this same canonical transaction.
+      if(wasPlaceholder && isAllStarJamSlotTypeId(slotTypeId)){
+        const index = s.queue.indexOf(slot);
+        const number = paperSlotNumber(slot);
+        const previousPaper = s.queue.slice(0, index).reverse().find(item =>
+          item && !isDoneStatus(item.status) && isPaperSlot(item));
+        const anchor = paperSlotNumber(previousPaper);
+        s.queue.splice(index + 1, 0, makePaperPlaceholder(number));
+        delete slot.paperSlotNumber;
+        if(anchor) slot.afterPaperSlotNumber = anchor;
+        else delete slot.afterPaperSlotNumber;
+      }
       const prevName = OMJN.sanitizeText(slot.displayName || "");
       const prevType = String(slot.slotTypeId || "");
       const prevMedia = slot.media || { donationUrl:null, imageAssetId:null, mediaLayout:"NONE" };
@@ -5160,7 +5174,7 @@ function escapeHtml(s){
     div.dataset.id = slot.id;
     div.dataset.slotType = slotTypeId;
     if(pNum) div.dataset.paperSlot = String(pNum);
-    if(t?.color) div.style.borderLeft = `6px solid ${t.color}`;
+    if(t?.color) div.style.borderLeft = `3px solid ${t.color}`;
 
     const handle = createQueueDragHandle(slot, div, { enabled: canDrag });
     const deleteColumn = createDeleteColumn(slot, { editing: isEditing, done: isDone });

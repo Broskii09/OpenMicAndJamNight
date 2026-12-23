@@ -5,7 +5,7 @@
 const OMJN = (() => {
   const LEGACY_STORAGE_KEY = "omjn.showState.v1";
   // Release tooling stamps the exact source commit into packaged shared.js.
-  const LOADED_RELEASE_SOURCE = "f6c9c97eae0baa134c70cf063917379179506654";
+  const LOADED_RELEASE_SOURCE = "13fd1836dc05beaa0f2899d417190c29c47d44b7";
 
 // Dedicated hosted TEST namespace; never migrate original-site records.
 const APP_SCOPE = "openmicandjamnight-test";

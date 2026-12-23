@@ -5917,15 +5917,15 @@ body[data-workspace-theme]{
   color-scheme:dark;
 }
 body[data-workspace-theme="light"]{
-  --bg:#e9eef5;
+  --bg:#eef0f2;
   --panel:#ffffff;
-  --panel2:#f4f7fb;
-  --text:#16263e;
-  --muted:#4e617d;
-  --gold:#8a6810;
-  --accent:#8a6810;
-  --ws-border:#a7b6c9;
-  --ws-control:#dfe7f0;
+  --panel2:#f8f9fa;
+  --text:#172b42;
+  --muted:#435369;
+  --gold:#775719;
+  --accent:#775719;
+  --ws-border:#68798c;
+  --ws-control:#e2e8ef;
   --ws-input:#ffffff;
   --ws-focus:#795b0a;
   --ws-shadow:0 3px 12px rgba(22,38,62,.10);
@@ -6019,12 +6019,12 @@ body[data-workspace-theme="light"] .dragDots{background-image:radial-gradient(ci
 
 /* Phase 4B.1 contrast and focus closeout: workspace-only legacy surfaces. */
 html:has(> body[data-workspace-theme]){background:#0b172e;animation:none;}
-html:has(> body[data-workspace-theme="light"]){background:#e9eef5;color-scheme:light;}
+html:has(> body[data-workspace-theme="light"]){background:#eef0f2;color-scheme:light;}
 body[data-workspace-theme="light"]{
-  --ws-border:#687b94;
-  --muted:#43546d;
-  --gold:#795b0a;
-  --accent:#795b0a;
+  --ws-border:#68798c;
+  --muted:#435369;
+  --gold:#775719;
+  --accent:#775719;
 }
 body[data-workspace-theme="light"] :is(.paperSlotToolbar,.queueDivider,.doneDetails,.qExpander,.qSpecialMenu,.queueUndoNotice,.hbCat,.hbAcc,.hbBuildPreview,.sbEnableCard,.sbConfig,.sbEmbedFrameWrap,.sbHotkeyKey,.sbHotkeyChip,.sbPinSelect,.settingsValueControl,.timerControlsRow){
   background:var(--panel2);
@@ -6105,9 +6105,9 @@ body[data-workspace-theme] :is(.settingsValueControl,.sbSearch,.sbSplitHandle):f
 
 /* A1-L: one protected Operator shell. Sizes are provisional until native
    candidate measurements; Viewer and Soundboard layouts are not affected. */
-body.operatorPage{height:auto;overflow:visible;--row-min:46px;--row-pad:3px;--row-control:32px;}
-body.operatorPage[data-workspace-density="compact"]{--row-min:38px;--row-pad:2px;--row-control:28px;}
-body.operatorPage[data-workspace-density="spacious"]{--row-min:58px;--row-pad:9px;--row-control:40px;}
+body.operatorPage{height:auto;overflow:visible;--row-min:46px;--row-pad:4px;--row-control:30px;}
+body.operatorPage[data-workspace-density="compact"]{--row-min:38px;--row-pad:1px;--row-control:26px;}
+body.operatorPage[data-workspace-density="spacious"]{--row-min:58px;--row-pad:10px;--row-control:38px;}
 .operatorPage .container.operatorWorkspace{
   display:flex;flex-direction:column;width:100%;height:auto;min-height:100dvh;max-width:100%;
   overflow:visible;gap:8px;padding:8px;
@@ -6216,16 +6216,8 @@ body.operatorPage[data-workspace-scroll="panels"] .operatorWorkspaceBody .rightG
 @container omjn-queue (max-width:779px){
   .operatorPage #queue .qExpGrid,.operatorPage #queue .qExpGrid .col:first-child{grid-template-columns:minmax(0,1fr);}
 }
-/* Reserve the action region at all times. Fine-pointer desktop rows reveal
-   without reflow; keyboard focus and a selected/open row remain visible.
-   Narrow and touch layouts keep their actual action buttons visible. */
-@media (hover:hover) and (pointer:fine){
-  @container omjn-queue (min-width:780px){
-    .operatorPage #queue .queueItem:not(.paperSlotEmpty):not(.isEditing):not(.isDone):not(.isSelected):not(.isWorkspaceSelected):not(:hover):not(:focus-within):not(:has(.qSpecialMenu)) .qActions{position:relative;}
-    .operatorPage #queue .queueItem:not(.paperSlotEmpty):not(.isEditing):not(.isDone):not(.isSelected):not(.isWorkspaceSelected):not(:hover):not(:focus-within):not(:has(.qSpecialMenu)) .qActionGrid{opacity:0;}
-    .operatorPage #queue .queueItem:not(.paperSlotEmpty):not(.isEditing):not(.isDone):not(.isSelected):not(.isWorkspaceSelected):not(:hover):not(:focus-within):not(:has(.qSpecialMenu)) .qActions::after{content:"Actions";position:absolute;inset:0;display:grid;place-items:center;font-size:11px;color:var(--muted);pointer-events:none;}
-  }
-}
+/* Native row actions remain visible without hover or selection. Selection,
+   focus and hover emphasize the existing region without resizing it. */
 @media (pointer:coarse){
   .operatorPage #queue .queueItem:not(.isEditing){--row-control:44px;}
   .operatorPage #queue .queueItem:not(.isEditing) .qMoveColumn .btn{min-height:40px !important;}
@@ -6427,4 +6419,190 @@ body.operatorPage[data-workspace-last-call-sticky="true"] .operatorWorkspace > #
   .operatorPage .operatorTransport .liveActionRow > :is(#btnUndo,#btnRedo){grid-column:span 3;}
   .operatorPage .operatorTransport .timerControlsRow > *{grid-column:span 6;}
   .operatorPage .operatorTransport .timerControlsRow > .timerAdjustBtn:not(.isUtility){grid-column:span 4;}
+}
+
+/* A1-R prototype convergence. Keep the transport within the single owner
+   root and keep all controls in DOM order. Equal side tracks prevent a long
+   performer name or a changing command label from moving the timer. */
+.operatorPage .operatorTransportCommands{display:contents;}
+.operatorPage .operatorTransport .timerControlsRow{grid-column:1/-1;}
+.operatorPage .operatorTransport .timerReadoutCopy{width:100%;text-align:center;}
+.operatorPage .operatorTransport .timerReadoutBlock{border-radius:6px;padding:5px 9px;}
+.operatorPage .operatorTransport #timerHint{text-align:center;}
+.operatorPage .operatorTransport .statusBannerInline{
+  border:0;border-bottom:1px solid var(--ws-border);border-radius:0;background:none;
+}
+.operatorPage .operatorTransport .statusBanner .sbItem{
+  background:none;border:0;border-radius:0;line-height:1.3;
+}
+.operatorPage .operatorTransport .statusBanner .sbItem:has(.sbDot.bad){
+  color:var(--red);font-weight:700;
+}
+.operatorPage .operatorTransport .statusBanner .sbItem:has(.sbDot.warn){
+  color:var(--amber);font-weight:700;
+}
+@media(min-width:1040px){
+  .operatorPage .operatorTransportMain{
+    display:grid;grid-template-columns:minmax(0,1fr) minmax(0,clamp(200px,18vw,278px)) minmax(0,1fr);
+    align-items:center;gap:10px;
+  }
+  .operatorPage .operatorTransportCommands{display:grid;min-width:0;gap:4px;align-content:center;}
+  .operatorPage .operatorTransport .liveActionRow,
+  .operatorPage .operatorTransport .timerControlsRow{justify-content:flex-end;gap:4px;}
+  .operatorPage .operatorTransport .liveActionRow .btn,
+  .operatorPage .operatorTransport .liveActionRow .pauseResumeWrap{flex:0 1 auto;}
+  .operatorPage .operatorTransport .liveActionRow .btn,
+  .operatorPage .operatorTransport .timerControlsRow .btn{min-height:30px;padding:4px 7px;}
+  .operatorPage .operatorTransport .timerReadoutBlock{width:100%;box-sizing:border-box;}
+  .operatorPage #btnWorkspaceCollapse{margin-left:0;}
+}
+@media(min-width:641px) and (max-width:1039px){
+  .operatorPage .operatorTransportMain{
+    display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:6px;
+  }
+  .operatorPage .operatorTransport .liveActionRow{grid-column:1/-1;justify-content:flex-start;}
+}
+@media(max-width:640px){
+  .operatorPage .operatorTransport .timerReadoutBlock{padding:3px 7px;}
+  .operatorPage .operatorTransport .timerReadoutCopy{text-align:left;}
+  .operatorPage .operatorTransport #timerHint{text-align:left;}
+  /* Preserve the prior measured phone row bound and 44px touch targets. */
+  body.operatorPage[data-workspace-density="normal"]{--row-pad:3px;}
+  .operatorPage .operatorTransport .timerControlsRow{margin-top:0;}
+}
+@media(pointer:coarse) and (min-width:1040px){
+  .operatorPage .operatorTransport .liveActionRow .btn,
+  .operatorPage .operatorTransport .timerControlsRow .btn{min-height:44px;}
+}
+/* Flat, data-first queue rows; keep every action and metadata value in
+   its existing native node. No hidden action hit targets or placeholder. */
+.operatorPage #queue .queueItem:not(.isEditing){
+  border-radius:0;background:var(--panel);box-shadow:none;
+  border-top:1px solid transparent;border-right:1px solid transparent;
+  border-bottom:1px solid var(--ws-border);
+}
+.operatorPage #queue .queueItem:not(.isEditing):is(:hover,.isSelected,.isWorkspaceSelected,:focus-within){
+  background:var(--panel2);
+}
+.operatorPage #queue .queueItem:not(.isEditing).paperSlotEmpty{
+  background:var(--bg);border:1px dashed var(--ws-border);border-radius:4px;
+}
+.operatorPage #queue .queueItem:not(.isEditing) .qBar{
+  background:none;border:0;box-shadow:none;padding-inline:0;
+}
+.operatorPage #queue .queueItem:not(.isEditing) .qPill{
+  background:none;border:0;border-radius:0;padding:0;color:var(--muted);
+}
+.operatorPage #queue .queueItem:not(.isEditing) .qForecastInline{
+  background:none;border:0;border-radius:0;padding-inline:0;font-weight:500;color:var(--muted);
+}
+.operatorPage #queue .queueItem:not(.isEditing) .qRole{color:var(--muted);font-weight:800;}
+.operatorPage #queue .queueItem:not(.isEditing).isNext .qRole{color:var(--gold);}
+.operatorPage #queue .queueItem:not(.isEditing).isDeck .qRole{color:var(--green);}
+.operatorPage #queue .queueItem:not(.isEditing).livePinned .qRole{color:var(--red);}
+.operatorPage #queue .queueItem:not(.isEditing) .qIcon{
+  background:none;border:0;color:var(--muted);
+}
+.operatorPage #queue .queueItem:not(.isEditing) .qName{font-weight:700;}
+.operatorPage #queue .queueItem:not(.isEditing) .paperEmptyTitle{font-weight:600;color:var(--muted);}
+.operatorPage #queue .queueItem:not(.isEditing) .dragHandle{background:none;}
+.operatorPage #queue .queueItem:not(.isEditing) .qActionGrid{opacity:1;}
+.operatorPage #queue .queueItem:not(.isEditing) .qActions{min-width:0;}
+@container omjn-queue (min-width:780px){
+  .operatorPage #queue .queueItem:not(.paperSlotEmpty):not(.isEditing):not(.isDone) .qMain{
+    grid-template-columns:minmax(0,1.12fr) minmax(0,1.38fr) minmax(0,1.6fr);
+    column-gap:8px;row-gap:2px;
+  }
+  .operatorPage #queue .queueItem:not(.isEditing) .qActionGrid{justify-content:flex-end;}
+  .operatorPage #queue .queueItem:not(.isEditing) .qActions .btn{padding-inline:5px;}
+}
+.operatorPage .operatorWorkspaceHeader .operatorHeaderTitle > span:first-child{color:var(--gold);}
+.operatorPage .operatorWorkspaceHeader .operatorVersionBadge{
+  background:none;box-shadow:none;border-radius:4px;color:var(--muted);
+  padding:2px 5px;font-weight:600;
+}
+.operatorPage .operatorWorkspaceHeader .operatorUtilityToolbar .btn{
+  border-radius:5px;min-height:30px;
+}
+.operatorPage .operatorWorkspaceBody .paperSlotToolbar{
+  background:none;border:0;box-shadow:none;border-radius:0;
+  padding:3px 0;
+}
+.operatorPage .operatorWorkspaceBody .rightGrid .kpiStat{
+  background:var(--panel2);border:1px solid var(--ws-border);box-shadow:none;
+  border-radius:5px;min-height:49px;padding:7px 9px;
+}
+.operatorPage .operatorWorkspaceBody .rightGrid .kpi .label,
+.operatorPage .operatorWorkspaceBody .rightGrid :is(.kpiMeta,.kpiHint){color:var(--muted);}
+.operatorPage .operatorWorkspaceBody .rightGrid .kpiStatPrimary .value{color:var(--gold);}
+.operatorPage .operatorWorkspaceBody .rightGrid .kpiSummaryItem{
+  background:none;border:0;padding:2px 4px;border-radius:0;color:var(--muted);
+}
+/* Prototype-style horizontal Settings navigation, actual six tabs/inputs,
+   independent scroll and native focus trapping retained. */
+.operatorPage #settingsModal .settingsTabs{flex-direction:column;gap:12px;}
+.operatorPage #settingsModal .settingsNav{
+  flex:0 0 auto;flex-direction:row;gap:5px;padding:0 0 9px;
+  border-right:0;border-bottom:1px solid var(--ws-border);
+}
+.operatorPage #settingsModal .settingsTabBtn{
+  flex:0 1 auto;width:auto;min-height:34px;padding:6px 13px;
+  font-weight:650;box-shadow:none;text-align:center;
+  border:1px solid var(--ws-border);background:var(--panel2);color:var(--text);
+}
+.operatorPage #settingsModal .settingsTabBtn.isActive{
+  color:var(--gold);background:var(--ws-control);border-color:var(--gold);
+}
+.operatorPage #settingsModal .settingsPanels{padding:0;}
+.operatorPage #settingsModal .settingsPanel .subhead{
+  border-bottom:1px solid var(--ws-border);padding-bottom:5px;color:var(--text);
+}
+@media(max-width:640px){
+  .operatorPage #settingsModal .settingsTabBtn{flex:1 1 28%;min-width:0;min-height:44px;padding:5px;white-space:normal;}
+}
+/* Optional light workspace: neutral surfaces; solid semantic actions,
+   explicit focus/selection, no changes to Viewer presentation tokens. */
+body.operatorPage[data-workspace-theme="light"] :is(.paperSlotToolbar,.qBar,.qPill,.qForecastInline){
+  background:none;
+}
+body.operatorPage[data-workspace-theme="light"] .btn.primary{
+  background:#294f77;color:#fff;border-color:#294f77;
+}
+body.operatorPage[data-workspace-theme="light"] .btn.good{
+  background:#e3f1e9;color:#195c3d;border-color:#387052;
+}
+body.operatorPage[data-workspace-theme="light"] .btn.danger{
+  background:#f9e9e9;color:#8c2731;border-color:#a12c37;
+}
+body.operatorPage[data-workspace-theme="light"] :is(.btnAccent,.timerAdjustBtn.isUtility){
+  background:var(--panel2);color:var(--text);border-color:var(--ws-border);
+}
+body.operatorPage[data-workspace-theme="light"] .timerAdjustBtn.isNegative{
+  background:#f9e9e9;color:#8c2731;border-color:#a12c37;
+}
+body.operatorPage[data-workspace-theme="light"] .timerAdjustBtn.isPositive{
+  background:#e3f1e9;color:#195c3d;border-color:#387052;
+}
+body.operatorPage[data-workspace-theme="light"] .btn:not(:disabled):hover{filter:brightness(.96);}
+@media(pointer:coarse){
+  .operatorPage .operatorWorkspaceHeader .operatorUtilityToolbar .btn{min-height:44px;}
+}
+
+@media(min-width:641px){
+  .operatorPage #settingsModal [data-panel="workspace"] .workspaceLayoutFields{
+    grid-template-columns:repeat(2,minmax(0,1fr));column-gap:14px;
+  }
+  .operatorPage #settingsModal [data-panel="workspace"] .workspaceLayoutFields .field{max-width:none;}
+  .operatorPage #settingsModal [data-panel="workspace"] .workspaceLayoutFields > :is(.subhead,.small,.row){grid-column:1/-1;}
+}
+@container omjn-live (min-width:360px){
+  .operatorPage .operatorWorkspaceBody .rightGrid .kpi{
+    grid-template-columns:repeat(3,minmax(0,1fr));
+    grid-template-areas:"current current current" "next next next" "left transition primary" "now now now";
+  }
+  .operatorPage .operatorWorkspaceBody .rightGrid .kpi :is(.kpiStatCurrent,.kpiStatNext,.kpiStatNow){
+    background:none;box-shadow:none;border:0;border-bottom:1px solid var(--ws-border);
+    border-radius:0;min-height:0;flex-direction:row;align-items:center;text-align:left;
+  }
+  .operatorPage .operatorWorkspaceBody .rightGrid .kpi :is(.kpiStatCurrent,.kpiStatNext,.kpiStatNow)::before{display:none;}
 }

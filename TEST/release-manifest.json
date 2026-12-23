@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "environment": "test",
-  "sourceCommit": "f6c9c97eae0baa134c70cf063917379179506654",
-  "updatedAt": "2026-12-20T20:10:19-06:00",
-  "version": "f6c9c97eae0baa134c70cf063917379179506654-a710a2eb059763f9-test",
-  "runtimeSha256": "a710a2eb059763f9ca992be23dbebcc5698847809fabe47f8b79100fbfa191c5",
+  "sourceCommit": "13fd1836dc05beaa0f2899d417190c29c47d44b7",
+  "updatedAt": "2026-12-21T22:42:42-06:00",
+  "version": "13fd1836dc05beaa0f2899d417190c29c47d44b7-ba87240e0377a285-test",
+  "runtimeSha256": "ba87240e0377a2853dd2154fb94d9fd5c056c93767ab04311e5b3b5856632fd2",
   "files": [
     {
       "path": "ads_manifest.json",
@@ -13,8 +13,8 @@
     },
     {
       "path": "app.css",
-      "bytes": 175722,
-      "sha256": "4bd01f6354e9304661b9138830806fb7c09da402b2e1cd1644caf23c46ca1e95"
+      "bytes": 184511,
+      "sha256": "dcc07894cf8c711b0db355e37f0eb3da6c68b3e26a1dad3655da3875ad713643"
     },
     {
       "path": "assets/InSeitz Media Logo.png",
@@ -83,23 +83,23 @@
     },
     {
       "path": "operator.html",
-      "bytes": 83271,
-      "sha256": "3b248171854fb655554cd8309401920b57bbe731a382c8bd040832ce7793e385"
+      "bytes": 83253,
+      "sha256": "6a94ce9e0d4403f09490ca89008ea5f53677896495253d2213b0c7781e4e608a"
     },
     {
       "path": "operator.js",
-      "bytes": 405900,
-      "sha256": "949f9b0cc4ef0ee467eb1d1037578c53be84e2d0f19314b253ba7ffa83dab805"
+      "bytes": 406704,
+      "sha256": "cef3fb43dac836c2c36cb5201170bb00da375638f0473fb4a9f990831bd03bf3"
     },
     {
       "path": "shared.js",
       "bytes": 122679,
-      "sha256": "5d790aab4bdcefff60afd3eb0b7baa2145b8a3a90bb3bfc1aae6110912ac71fd"
+      "sha256": "e0c9b065e54de35011c073204de59d33c8d84e3ac87f8f26dac0203121164e4b"
     },
     {
       "path": "site-version.json",
       "bytes": 151,
-      "sha256": "992e1bbda251ddee776dcbf3394e9f80411648caa774a46b6a4df1b6fdc5bc36"
+      "sha256": "856de34ebebbd7815b2136cc73f9cc79ae487155a652b5fc57c205e20d68f027"
     },
     {
       "path": "soundboard.html",

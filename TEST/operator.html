@@ -76,6 +76,7 @@
                         </div>
                         <div class="small" id="timerHint">Hard stop at 0:00. Overtime shown on viewer.</div>
                     </div>
+                    <div class="operatorTransportCommands">
                     <div class="row liveActionRow">
                         <button class="btn primary" id="btnStart">Start</button>
                         <div class="pauseResumeWrap">
@@ -86,9 +87,8 @@
                         <button class="btn danger" id="btnEnd">End → Splash</button>
                         <button class="btn" id="btnUndo" title="Undo (Ctrl+Z)">Undo</button>
                         <button class="btn" id="btnRedo" title="Redo (Ctrl+Shift+Z)">Redo</button>
-                        </div>
-                </div>
-                <div class="row timerControlsRow">
+                    </div>
+                    <div class="row timerControlsRow">
                         <button class="btn tiny timerAdjustBtn isNegative" id="btnMinus30">-:30</button>
                         <button class="btn tiny timerAdjustBtn isPositive" id="btnPlus30">+:30</button>
                         <button class="btn tiny timerAdjustBtn isNegative" id="btnMinus1">-1m</button>
@@ -102,6 +102,8 @@
                             </div>
                     <button id="btnWorkspaceDetails" type="button" class="btn tiny" hidden>Live Control details</button>
                     <button id="btnWorkspaceCollapse" type="button" class="btn tiny" aria-controls="operatorLivePanel" aria-expanded="true">Collapse Live Control</button>
+                    </div>
+                    </div>
                 </div>
             </div>
         </section>
@@ -443,7 +445,6 @@
             <div class="modalHeader">
                 <div class="modalTitle">
                     <h2 id="settingsTitle">Settings</h2>
-                    <div class="small">Viewer · Timer · Visualizer · Crowd · Advanced · Workspace</div>
                 </div>
                 <div class="modalActions">
                     <button class="btn small" id="btnCloseSettings" type="button">Close <kbd aria-hidden="true">ESC</kbd></button>
