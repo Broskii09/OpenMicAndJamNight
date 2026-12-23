@@ -1,0 +1,125 @@
+{
+  "schema": 1,
+  "environment": "test",
+  "sourceCommit": "13fd1836dc05beaa0f2899d417190c29c47d44b7",
+  "updatedAt": "2026-12-21T22:42:42-06:00",
+  "version": "13fd1836dc05beaa0f2899d417190c29c47d44b7-f2c02b391865bc4a-test",
+  "runtimeSha256": "f2c02b391865bc4aff7c61d7f154e574e1e11209832fd232de4701fa9f6fef1d",
+  "files": [
+    {
+      "path": "ads_manifest.json",
+      "bytes": 150,
+      "sha256": "9fab6b7d56158d1c913b14aacb47e9fcb459c7d22fcef3362372fb36c0b34aa6"
+    },
+    {
+      "path": "app.css",
+      "bytes": 184511,
+      "sha256": "dcc07894cf8c711b0db355e37f0eb3da6c68b3e26a1dad3655da3875ad713643"
+    },
+    {
+      "path": "assets/InSeitz Media Logo.png",
+      "bytes": 67364,
+      "sha256": "5de2a7060954fa953d9d74c06d1533fc89492e490fa34096aa7e275c085de182"
+    },
+    {
+      "path": "assets/OMJN-QR-clean.jpg",
+      "bytes": 144182,
+      "sha256": "b2bbb99a9d70aa2101766cf0b837db54965d6ff706bed88c46d228643f0cbfae"
+    },
+    {
+      "path": "assets/OMJN-QR-old.png",
+      "bytes": 305154,
+      "sha256": "1d372c16b43564b827f9c83a110f96b431910a2ed566cb62a543130e03cbf4e6"
+    },
+    {
+      "path": "assets/OMJN-QR.png",
+      "bytes": 171855,
+      "sha256": "c901bb9d4670c7b2baead9745648deb497dd4eeb04ff112bda3703376c6bd79f"
+    },
+    {
+      "path": "assets/ads/OMJN Logo-NEW.png",
+      "bytes": 956531,
+      "sha256": "fac9eda54afa7ea23411ff2aaf7018f6c9153a6f7fdeae487a200a2a0bb7bfa9"
+    },
+    {
+      "path": "assets/splash.svg",
+      "bytes": 1017,
+      "sha256": "a1d659e0bb03e125939fcf4c661c61571cb8adf4ca03b422e5496854f811a8f0"
+    },
+    {
+      "path": "assets/splash_BG-.jpg",
+      "bytes": 340014,
+      "sha256": "2b4f2ae44ee03158514a70b30c69291dcab9de9b61585900d2e42436fe286c72"
+    },
+    {
+      "path": "assets/splash_BG-old.jpg",
+      "bytes": 132786,
+      "sha256": "da80b3ff8b9418a85a028732bff67462f866c0fc5036d7526cf30f6333273a2f"
+    },
+    {
+      "path": "assets/splash_BG_old.jpg",
+      "bytes": 822286,
+      "sha256": "05baf39df19c6c5c0519000c6446d37a9ce3c56392683bac996452849ebac541"
+    },
+    {
+      "path": "assets/splash_left.png",
+      "bytes": 1483354,
+      "sha256": "fae3291261577d0f22f27ded7c84785f386aa58b64e0bb3108b2a0297988ce3c"
+    },
+    {
+      "path": "favicon.ico",
+      "bytes": 3441,
+      "sha256": "19eb11a020a6ad224a3370d3cb11a6ff07e12829cb9cbccd89fcb987c46b0cde"
+    },
+    {
+      "path": "favicon.png",
+      "bytes": 3441,
+      "sha256": "19eb11a020a6ad224a3370d3cb11a6ff07e12829cb9cbccd89fcb987c46b0cde"
+    },
+    {
+      "path": "index.html",
+      "bytes": 1660,
+      "sha256": "bf1c210f279a53be1dcc41e330ad56d49bdbd63f921fb36c9bada83385426f84"
+    },
+    {
+      "path": "operator.html",
+      "bytes": 83203,
+      "sha256": "71f6957efcea1ded86ff199ae501f2590fb41b24415c917ca7547adcc1eff695"
+    },
+    {
+      "path": "operator.js",
+      "bytes": 406704,
+      "sha256": "cef3fb43dac836c2c36cb5201170bb00da375638f0473fb4a9f990831bd03bf3"
+    },
+    {
+      "path": "shared.js",
+      "bytes": 123045,
+      "sha256": "82c433ee067ac86221d81a585c267938e4fca11c3d81ae40a28a210fd006b53b"
+    },
+    {
+      "path": "site-version.json",
+      "bytes": 151,
+      "sha256": "26d2e4f618143b7ab70fcf4aa707bbe673742f593124ebd59837081cbd2c2ad6"
+    },
+    {
+      "path": "soundboard.html",
+      "bytes": 17678,
+      "sha256": "96024276c0eb10389bf746f3d96131c61c16f6f9eb1d696daf1e2b9fd27189eb"
+    },
+    {
+      "path": "soundboard.js",
+      "bytes": 111706,
+      "sha256": "3bdc1e75d6ae93192dacd83e73ad6db45b415740d02fae78913a058b37b441a7"
+    },
+    {
+      "path": "viewer.html",
+      "bytes": 6012,
+      "sha256": "0263b2205f87accde028e745ff43a1e059d05658db9f145be324cfedf08612ef"
+    },
+    {
+      "path": "viewer.js",
+      "bytes": 80144,
+      "sha256": "5436115a9b7b2395959ce1c8f0452152a72b8577dd39531427f5a75078b381d1"
+    }
+  ]
+}

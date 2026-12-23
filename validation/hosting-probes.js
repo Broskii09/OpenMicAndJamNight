@@ -2,7 +2,7 @@ const {expect}=require("@playwright/test");
 const fs=require("node:fs"),path=require("node:path");
 const origin="http://127.0.0.1:3010",legacy=origin+"/OMJN/TEST/",hosted=origin+"/OpenMicAndJamNight/TEST/";
 const scope="openmicandjamnight-test",prefix="omjn."+scope+".";
-const candidate="f6c9c97eae0baa134c70cf063917379179506654",rollback="6a6d60830f68df242c5fcadb0acb178aabeb9058";
+const candidate="13fd1836dc05beaa0f2899d417190c29c47d44b7",rollback="f6c9c97eae0baa134c70cf063917379179506654",legacyRollback="6a6d60830f68df242c5fcadb0acb178aabeb9058";
 const audioDb="omjn_"+scope+"_soundboard";
 const padSelector='.sbPad[data-sound-id="local_0_0"]';
 function wave(){
@@ -73,10 +73,10 @@ async function stamp(page,expected=candidate){
   expect(await page.evaluate(()=>({scope:OMJN.appScope,source:OMJN.getLoadedReleaseSource()}))).toEqual({scope,source:expected});
 }
 function switchFixture(which){
-  const link=process.env.OMJN_HOSTED_LINK,dir=which==="rollback"?process.env.OMJN_ROLLBACK_DIR:process.env.OMJN_CANDIDATE_DIR;
+  const link=process.env.OMJN_HOSTED_LINK,dir=which==="rollback"?process.env.OMJN_ROLLBACK_DIR:which==="legacy-rollback"?process.env.OMJN_LEGACY_ROLLBACK_DIR:which==="candidate"?process.env.OMJN_CANDIDATE_DIR:null;
   if(!link||!dir||!fs.lstatSync(link).isSymbolicLink()||!fs.existsSync(path.join(dir,"TEST","release-manifest.json")))throw Error("Invalid isolated staging fixture paths");
   const temp=link+".next";
   if(fs.existsSync(temp))throw Error("Unexpected pending fixture switch");
   fs.symlinkSync(dir,temp,"dir");fs.renameSync(temp,link);
 }
-module.exports={origin,legacy,hosted,scope,prefix,candidate,rollback,padSelector,installRoutes,nativeAudioProbe,enableNative,playAndStop,cacheRecords,stamp,switchFixture};
+module.exports={origin,legacy,hosted,scope,prefix,candidate,rollback,legacyRollback,padSelector,installRoutes,nativeAudioProbe,enableNative,playAndStop,cacheRecords,stamp,switchFixture};

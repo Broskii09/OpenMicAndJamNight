@@ -1,6 +1,6 @@
 const {test,expect}=require("@playwright/test");
 const {addPerformerFromFirstOpenSlot,openOperatorAdvancedSettings}=require("./omjn-test-helpers");
-const {hosted,prefix,candidate,rollback,padSelector,installRoutes,nativeAudioProbe,enableNative,playAndStop,cacheRecords,stamp,switchFixture}=require("./hosting-probes");
+const {hosted,prefix,candidate,rollback,legacyRollback,padSelector,installRoutes,nativeAudioProbe,enableNative,playAndStop,cacheRecords,stamp,switchFixture}=require("./hosting-probes");
 
 const active=p=>expect(p.locator("body")).toHaveAttribute("data-operator-ownership","active");
 const canonical=p=>p.evaluate(()=>localStorage.getItem(OMJN.scopedKey("showState.v1")));
@@ -41,19 +41,21 @@ async function verifyPrefs(sb){
   const wrap=sb.locator(".sbPadWrap").filter({has:sb.locator(padSelector)});
   await expect(wrap.locator(".sbPinSelect")).toHaveValue("1");await expect(wrap.locator(".sbHotkey")).toHaveText("1");await expect(wrap.locator(".sbFavMini")).toHaveClass(/ on/);
 }
-test("same hosted URL Phase 4B.1 to A1 to 4B.1 preserves show, history, settings, pins, media and verified offline audio",async({context})=>{
+for(const [label,rollbackKind,rollbackSource] of [["Phase 4B.1 to A1 to 4B.1","legacy-rollback",legacyRollback],["immediate prior A1 to refined A1 to prior A1 and re-upgrade","rollback",rollback]]){
+test(`same hosted URL ${label} preserves show, history, settings, pins, media and verified offline audio`,async({context})=>{
   test.setTimeout(120000);
   const control={offline:false,downloads:0};await installRoutes(context,control);await nativeAudioProbe(context);
   const errors=[];context.on("page",p=>p.on("pageerror",e=>errors.push(e.message)));
   try{
-    switchFixture("rollback");
-    let pair=await openPair(context,rollback);
+    switchFixture(rollbackKind);
+    let pair=await openPair(context,rollbackSource);
     const fixture=await pair.op.evaluate(async()=>{
       const s=OMJN.defaultState();s.showTitle="Phase 3F synthetic continuity";s.operatorPrefs.enableSponsorAdSlots=true;
       const c=document.createElement("canvas");c.width=32;c.height=32;const x=c.getContext("2d");x.fillStyle="#cc3311";x.fillRect(0,0,32,32);
       const image=await new Promise(resolve=>c.toBlob(resolve,"image/png"));await OMJN.putAsset("continuity-image",image);
       s.queue=[{id:"continuity-slot",displayName:"3F image performer",slotTypeId:"musician",status:"QUEUED",media:{imageAssetId:"continuity-image",mediaLayout:"IMAGE_ONLY"}}];return s;
     });
+    if(rollbackKind==="rollback")pair.op.once("dialog",d=>d.accept());
     await pair.op.locator("#importFile").setInputFiles({name:"continuity.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(fixture))});
     await expect.poll(()=>pair.op.evaluate(()=>OMJN.loadState().showTitle)).toBe(fixture.showTitle);
     await addPerformerFromFirstOpenSlot(pair.op,"3F history performer");await expect(pair.op.locator("#btnUndo")).toBeEnabled();
@@ -83,12 +85,20 @@ test("same hosted URL Phase 4B.1 to A1 to 4B.1 preserves show, history, settings
     const upgraded=await snapshot(pair.op,pair.sb);
     expect(upgraded.state.queue).toEqual(initial.state.queue);expect(upgraded.state.assets).toEqual(initial.state.assets);
     expect(upgraded.prefs).toEqual(initial.prefs);expect(upgraded.cache).toEqual(initial.cache);
-    await closePair(pair);switchFixture("rollback");
-    pair=await openPair(context,rollback);
+    await closePair(pair);switchFixture(rollbackKind);
+    pair=await openPair(context,rollbackSource);
     expect(await snapshot(pair.op,pair.sb)).toEqual(upgraded);await verifyPrefs(pair.sb);await expect(pair.op.locator("#btnUndo")).toBeEnabled();
     expect(await pair.op.evaluate(()=>JSON.parse(localStorage.getItem(OMJN.scopedKey("workspace.appearance.v1"))))).toEqual({version:1,theme:"light"});
     await playAndStop(pair.sb);expect(control.downloads).toBe(downloads);
-    await closePair(pair);expect(errors).toEqual([]);
-    console.log("PASS exact same-origin/path synthetic 4B.1 upgrade and rollback, committed history, prefs, pins, media and native offline playback; no remote rollback");
+    await closePair(pair);
+    if(rollbackKind==="rollback"){
+      switchFixture("candidate");pair=await openPair(context,candidate);
+      expect(await snapshot(pair.op,pair.sb)).toEqual(upgraded);await verifyPrefs(pair.sb);await expect(pair.op.locator("#btnUndo")).toBeEnabled();
+      expect(await pair.op.evaluate(()=>JSON.parse(localStorage.getItem(OMJN.scopedKey("workspace.appearance.v1"))))).toEqual({version:1,theme:"light"});
+      await playAndStop(pair.sb);expect(control.downloads).toBe(downloads);await closePair(pair);
+    }
+    expect(errors).toEqual([]);
+    console.log("PASS exact same-origin/path synthetic "+label+", committed history, prefs, pins, media and native offline playback; no remote rollback");
   }finally{for(const p of context.pages())await p.close();switchFixture("candidate");}
 });
+}
