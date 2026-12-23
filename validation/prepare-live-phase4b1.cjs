@@ -1,10 +1,10 @@
 // Live-only adapter of exact staging-certified tests. Do not modify runtime or staged tests.
 const fs=require("node:fs"),path=require("node:path"),crypto=require("node:crypto");
 const expected={
-  "hosting-probes.js": "9e165985901e22b0835e9cdddb65a29ea05ad701",
-  "hosting-isolation.spec.js": "e71c99bed8b6203bea238e475a84750241c157c4",
+  "hosting-probes.js": "48a2cb855f911d8efd2a808dc5febbeff160572c",
+  "hosting-isolation.spec.js": "23a809261b838730e500ddce7474e0f75a92373f",
   "hosting-workspace-appearance.spec.js": "b31a6afdfe6eef6f3c0bbb166fa8d03b30d6a4f7",
-  "hosting-continuity.spec.js": "d773fa6331e1d6c4d2ba245eae2d2981a273203c"
+  "hosting-continuity.spec.js": "39beddcf48bc60179d61d49578fa7ec6165f07fb"
 };
 const generate=function generate(sources){
   const one=(s,a,b)=>{if(s.split(a).length!==2)throw Error("Unexpected live adaptation anchor: "+a.slice(0,120));return s.replace(a,()=>b)};
@@ -43,7 +43,7 @@ test("live HTTPS verified cached audio plays after reload with catalog and audio
   if(cut<0)throw Error("Cannot isolate ownership test");
   ownership=ownership.slice(0,cut);
   ownership=one(ownership,'require("./hosting-probes")','require("./live-hosting-probes")');
-  ownership=one(ownership,'const {hosted,prefix,candidate,rollback,padSelector,installRoutes,nativeAudioProbe,enableNative,playAndStop,cacheRecords,stamp,switchFixture}=','const {hosted,installRoutes,stamp}=');
+  ownership=one(ownership,'const {hosted,prefix,candidate,rollback,legacyRollback,padSelector,installRoutes,nativeAudioProbe,enableNative,playAndStop,cacheRecords,stamp,switchFixture}=','const {hosted,installRoutes,stamp}=');
   if([p,iso,theme,ownership].some(s=>s.includes('http://127.0.0.1')||s.includes('switchFixture(')||s.includes('autoplay-policy')))throw Error("Unsafe live test adaptation");
   return {"live-hosting-probes.js":p,"live-hosting-isolation.spec.js":iso,"live-hosting-appearance.spec.js":theme,"live-hosting-ownership.spec.js":ownership};
 };

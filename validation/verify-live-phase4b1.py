@@ -3,14 +3,14 @@ import hashlib,json,pathlib,subprocess,time,urllib.request,urllib.parse,ssl
 P=pathlib.Path
 root=P("staged")
 base="https://broskii09.github.io/OpenMicAndJamNight/"
-commit="c3c56e9a2efa67973799e2392daed25fa155e051"
-source="6a6d60830f68df242c5fcadb0acb178aabeb9058"
-expected_manifest="ca2de22b1e0941a87c23b102e109c9536e8a1aa6f99c00b186ab1e0f3e6d7edc"
-expected_runtime="6fd8581d85ebc7ab9901d9a864689fd1703fd0ff0ead5fb8e239b527102c1e48"
+commit="ef00504e281c2437afbf6570984ece9099920cc2"
+source="13fd1836dc05beaa0f2899d417190c29c47d44b7"
+expected_manifest="0d35673e2360c8b3d6d87ad8d6c818697c8457b8806797a07504ecb1dcd2e98a"
+expected_runtime="ba87240e0377a2853dd2154fb94d9fd5c056c93767ab04311e5b3b5856632fd2"
 sha=lambda b:hashlib.sha256(b).hexdigest()
 def git(*args):return subprocess.check_output(["git","-C",str(root),*args]).decode().strip()
 assert git("rev-parse","HEAD")==commit
-assert git("rev-parse","HEAD^{tree}")=="13f3fe31c85711342ccc0cd66404350590763c2a"
+assert git("rev-parse","HEAD^{tree}")=="bdd4eedfeb61e5df5bef41dc75ea9b239b5ac5d1"
 assert {p.name for p in root.iterdir()}-{".git"}=={".nojekyll","TEST","index.html","release-provenance.json"}
 assert (root/".nojekyll").read_bytes()==b""
 manifest=(root/"TEST/release-manifest.json").read_bytes()
@@ -23,9 +23,9 @@ assert m["version"]==source+"-"+expected_runtime[:16]+"-test"
 runtime=[f for f in m["files"] if f["path"]!="site-version.json"]
 assert sha((json.dumps(runtime,ensure_ascii=False,indent=2)+"\n").encode())==expected_runtime
 assert {p.relative_to(root/"TEST").as_posix() for p in (root/"TEST").rglob("*") if p.is_file()}=={f["path"] for f in m["files"]}|{"release-manifest.json"}
-assert sha((root/"release-provenance.json").read_bytes())=="b101be943ab684d11d708fd5d8604fd0a21c28f9fa8b8715770b0fe9dfe66569"
+assert sha((root/"release-provenance.json").read_bytes())=="344bbc2d9c5ff5c22cbf1356f9603e363c85cfe3c577109abbe06a9fb127fc14"
 prov=json.loads((root/"release-provenance.json").read_bytes())
-assert prov["sourceCommit"]==source and prov["sourceArtifact"]==17282280809 and prov["hostedManifestSha256"]==expected_manifest and prov["namespace"]=="openmicandjamnight-test"
+assert prov["sourceCommit"]==source and prov["sourceArtifact"]==17512338122 and prov["hostedManifestSha256"]==expected_manifest and prov["namespace"]=="openmicandjamnight-test"
 tls=ssl.create_default_context()
 def get(path):
     url=base+urllib.parse.quote(path,safe="/")
@@ -52,6 +52,6 @@ for f in m["files"]:
     assert len(expected)==f["bytes"] and sha(expected)==f["sha256"],path
     actual=get(path)
     assert len(actual)==f["bytes"] and sha(actual)==f["sha256"] and actual==expected,path
-for path in ("index.html","release-provenance.json"):
+for path in ("index.html","release-provenance.json",".nojekyll"):
     assert get(path)==(root/path).read_bytes(),path
-print("PASS public HTTPS exact bytes: 24 TEST files plus root redirect and provenance (26 public file URLs); manifest "+expected_manifest,flush=True)
+print("PASS public HTTPS exact bytes: 24 TEST files plus root redirect, provenance and .nojekyll (27 public file URLs); manifest "+expected_manifest,flush=True)

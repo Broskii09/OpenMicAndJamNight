@@ -1,7 +1,7 @@
 name: Verify LIVE hosted TEST
 on:
   push:
-    branches: [preview-validation]
+    branches: [preview-validation-a1-13fd1836]
     paths: ['.github/workflows/verify-live-hosted-test.yml']
   workflow_dispatch:
 permissions:
@@ -17,13 +17,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Broskii09/OpenMicAndJamNight
-          ref: c3c56e9a2efa67973799e2392daed25fa155e051
+          ref: ef00504e281c2437afbf6570984ece9099920cc2
           path: staged
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
           repository: Broskii09/OMJN
-          ref: 6a6d60830f68df242c5fcadb0acb178aabeb9058
+          ref: 13fd1836dc05beaa0f2899d417190c29c47d44b7
           path: baseline
           persist-credentials: false
       - name: Verify public HTTPS bytes against exact certified staged release
@@ -51,7 +51,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: omjn-phase4b1-live-hosting-evidence
+          name: omjn-a1-13fd1836-live-hosting-evidence
           path: |
             live-https-verification.txt
             baseline/OMJN/TEST/live-hosting-results.json
